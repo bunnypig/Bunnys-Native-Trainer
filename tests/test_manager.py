@@ -39,10 +39,28 @@ class BackendTests(unittest.TestCase):
         self.built.write_bytes(b'\x7fELF'+m.MARKER+b' new 0.1.1')
         m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
         self.assertEqual(self.target.read_bytes(),self.built.read_bytes())
-        self.assertEqual(json.loads(state.read_text())['project_version'],'0.1.1')
+        self.assertEqual(json.loads(state.read_text())['project_version'],m.PROJECT_VERSION)
         self.assertEqual(book.read_bytes(),b'next=2\n1=1,2,3\n')
         self.assertEqual(preset.read_bytes(),b'version=1\ngod_mode=1\n')
         m.restore(self.install);self.assertEqual(self.target.read_bytes(),b'\x7fELForiginal')
+    def test_upgrade_011_keeps_original_and_preset(self):
+        self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release 0.1.1')
+        m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
+        state=self.target.with_name('bunny-native-install-'+m.VERSION+'.json')
+        record=json.loads(state.read_text())
+        record['project_version']='0.1.1'
+        state.write_text(json.dumps(record))
+        prefs=Path.home()/'.local/state/nativ64-launcher/bunny-trainer-settings.ini'
+        prefs.parent.mkdir(parents=True)
+        prefs.write_text('version=1\ngod_mode=1\n')
+        self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release 0.1.2')
+        m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
+        self.assertEqual(self.target.read_bytes(),self.built.read_bytes())
+        self.assertEqual(json.loads(state.read_text())['project_version'],'0.1.2')
+        self.assertEqual(prefs.read_text(),'version=1\ngod_mode=1\n')
+        m.restore(self.install)
+        self.assertEqual(self.target.read_bytes(),b'\x7fELForiginal')
+
     def test_refuse_modified_runner(self):
         m.install_runner(self.install,self.target,self.built,self.game,smoke=False);self.target.write_bytes(b'\x7fELFunknown');self.assertRaises(RuntimeError,m.restore,self.install);self.assertRaises(RuntimeError,m.install_runner,self.install,self.target,self.built,self.game,True,True,False);self.assertEqual(self.target.read_bytes(),b'\x7fELFunknown')
     def test_bad_build_never_overwrites(self):
@@ -55,6 +73,19 @@ class BackendTests(unittest.TestCase):
         self.assertRaises(RuntimeError,m.extract_verified,path,self.root/'dest');self.assertFalse((self.root/'x').exists())
     def test_real_source_patch(self):
         w=self.root/'work';w.mkdir();s=m.prepare_source(w,online=False);self.assertTrue((s/'vkx-native/abi/bunny_pad.h').exists());self.assertIn('BUNNY NATIVE TRAINER 0.1',(s/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text());self.assertTrue((s/'nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs').is_file());self.assertIn('Save Trainer Settings',(s/'nativ64/crates/nativ64-title/src/hle/settings/menu.rs').read_text())
+    def test_model_changer_installation(self):
+        work=self.root/'patched'
+        work.mkdir()
+        src=m.prepare_source(work,online=False)
+        hle=src/'nativ64/crates/nativ64-title/src/hle'
+        self.assertIn('Model Changer',(hle/'settings/menu.rs').read_text())
+        self.assertIn('Restore Original',(hle/'settings/menu/models.rs').read_text())
+        self.assertIn('models::bind(&bindings)',(hle/'cheats/script.rs').read_text())
+        for unit in ['catalog','engine','bindings','task','tests']:
+            self.assertTrue((hle/f'cheats/script/models/{unit}.rs').is_file())
+        self.assertIn('release '+m.PROJECT_VERSION,
+                      (src/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text())
+
     def test_preserve_newer_ingame_config(self):
         (self.cfg/'ingame.conf').write_text('NATIV64_VKX_HUD=full\nNATIV64_RANDOM_UNRECOGNIZED=bad\n');os.utime(self.cfg/'ingame.conf',(2000000000,2000000000));plan=m.configure_plan(self.game,True,True);s=json.loads(plan[self.cfg/'settings.json']);self.assertEqual(s['values']['NATIV64_VKX_HUD'],'full');self.assertNotIn('NATIV64_RANDOM_UNRECOGNIZED',s['values'])
 if __name__=='__main__':unittest.main(verbosity=2)

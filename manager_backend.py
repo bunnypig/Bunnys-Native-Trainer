@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bunny's Native Trainer 0.1.1 — verified-source build/restore backend."""
+"""Bunny's Native Trainer 0.1.2 — verified-source build/restore backend."""
 from __future__ import annotations
 import argparse, hashlib, json, os, re, shlex, shutil, stat, subprocess, sys, tarfile, tempfile, time, tomllib
 from pathlib import Path, PurePosixPath
@@ -9,7 +9,7 @@ import fcntl
 
 BASE=Path(__file__).resolve().parent
 VERSION='1.7.1'
-PROJECT_VERSION='0.1.1'
+PROJECT_VERSION='0.1.2'
 SOURCE_URL='https://git.gtahub.st/Panzanella/linux-native/archive/v1.7.1.tar.gz'
 SOURCE_FILE=BASE/'source'/f'linux-native-v{VERSION}.tar.gz'
 MANIFEST=BASE/'source'/f'manifest-{VERSION}.json'

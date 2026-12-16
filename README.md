@@ -1,8 +1,8 @@
 # Bunny's Native Trainer
 
-**0.1.1 · Development preview · For personal use**
+**0.1.2 · Model Changer preview · For personal use**
 
-Bunny's Native Trainer adds 22 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
+Bunny's Native Trainer adds 23 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
 Open the trainer with **RB + D-pad Left** or use **F10** to browse the menu.
 You can save ten switches as a preset and load them automatically at startup.
 
@@ -25,7 +25,7 @@ installation or preload library is required.
 ## Get started on Fedora KDE
 
 1. Close the runner and launcher. Keep your backups and any previous VISE files.
-2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/main.zip)
+2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/model-changer.zip)
    and extract it. Open a terminal in the folder containing `start.sh`.
 3. If needed, install the GUI and patch tool with `sudo dnf install python3-pyside6 patch`.
    Start the manager as your regular user with `bash start.sh`.
@@ -36,7 +36,7 @@ installation or preload library is required.
    You can leave the optional archive field blank.
 6. Choose **Build & Install**. If the build check reports missing tools, use
    **Install Fedora dependencies**, review the package list and retry. Upgrading from
-   0.1.0 uses the same steps.
+   0.1.0 or 0.1.1 uses the same steps.
 7. Launch nativ64 as usual. If the trainer is missing, check that your launcher
    profile enables the menu and that no old `NATIV64_RUN` override is active.
 
@@ -56,6 +56,30 @@ before applying changes. Review the checkboxes first if you use a custom runner.
 
 Release the controller buttons after closing the menu. The opening shortcut may
 also reach the active application before the next input poll.
+
+## Model Changer
+
+This preview includes **2,313 models** in eight categories and **22 Quick Picks**.
+The six reserved entries in the source catalog use a separate switching
+mechanism and are excluded. Availability varies by installation.
+
+1. Back up your data, switch off active toggles and stand on foot in an open area.
+2. Open the trainer. From the first row, press **Up** three times to reach
+   **Model Changer**. Press **A** or **Enter**.
+3. Choose **Quick Picks** or a category. Use Up and Down to browse, or Left
+   and Right to jump 12 entries. Select a model, then confirm with **A** or
+   **Enter**. Use **B** or **Escape** to cancel.
+4. Stay on foot while the model loads. To return, go back to the category
+   list and choose **Restore Original** at the bottom. Confirm and wait for
+   the restoration message before saving, switching sessions or closing the runner.
+
+**Restore Defaults** resets the ten switches. It leaves the active model alone.
+The trainer never writes model selections to your preset. If the menu says
+**Browse only**, the required checks failed and switching is disabled.
+If restoration fails, close without saving and return to your backup.
+
+The model browser and switch logic have been tested with fixtures. A live
+switch and restoration still need verification on a supported installation.
 
 ## Save and reset presets
 
@@ -114,7 +138,9 @@ verification on a supported system.
 This independent project builds on [Panzanella's Linux-Native](https://git.gtahub.st/Panzanella/linux-native)
 and its contributors' work. The trainer additions are licensed under the
 [GNU General Public License, version 3 or later](LICENSE). Handler identifiers
-come from letilav0's VISE native map under the [MIT license](licenses/VISE-MIT.txt).
+and the model changer flow come from letilav0's VISE project under the
+[MIT license](licenses/VISE-MIT.txt). VISE's model catalog derives from
+ACDevkit/Kerosene's `data/peds.txt` under the [MIT license](licenses/Kerosene-MIT.txt).
 
 The unmodified Linux-Native source archive retains its original notices and
 component licenses. See `linux-native/LICENSES.md` inside the archive for details.
