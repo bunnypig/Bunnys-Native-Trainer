@@ -1,6 +1,6 @@
 # Bunny's Native Trainer
 
-**0.1.2 · Model Changer preview · For personal use**
+**0.1.3 · Model Changer preview · For personal use**
 
 Bunny's Native Trainer adds 23 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
 Open the trainer with **RB + D-pad Left** or use **F10** to browse the menu.
@@ -36,7 +36,7 @@ installation or preload library is required.
    You can leave the optional archive field blank.
 6. Choose **Build & Install**. If the build check reports missing tools, use
    **Install Fedora dependencies**, review the package list and retry. Upgrading from
-   0.1.0 or 0.1.1 uses the same steps.
+   0.1.0, 0.1.1 or 0.1.2 uses the same steps.
 7. Launch nativ64 as usual. If the trainer is missing, check that your launcher
    profile enables the menu and that no old `NATIV64_RUN` override is active.
 
@@ -77,6 +77,26 @@ mechanism and are excluded. Availability varies by installation.
 The trainer never writes model selections to your preset. If the menu says
 **Browse only**, the required checks failed and switching is disabled.
 If restoration fails, close without saving and return to your backup.
+
+### If a model stalls
+
+Check for **Model Changer 0.1.3** on the confirmation screen. If you still
+see **Loading** followed by the model name, close the runner and launcher,
+open the new manager and run **Build & Install** again.
+
+This preview looks for a compatible script before it requests the model.
+Keep the session running and stay on foot. Each of the following stages has
+an 18-second limit.
+
+| Message | What to do |
+| --- | --- |
+| Finding a script / Waiting for … | If the search times out, note the reason in parentheses. Try again after the session finishes loading. |
+| Streaming … | If streaming times out, try a different entry under Quick Picks. |
+| Preparing … | Wait for the creation task to finish. A cancelled task must finish before the next request can start. |
+
+If the problem repeats, include the model name and the exact final message
+in your report. The runner also prints each change of stage with the prefix
+`Bunny Model Changer`.
 
 The model browser and switch logic have been tested with fixtures. A live
 switch and restoration still need verification on a supported installation.

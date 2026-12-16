@@ -53,7 +53,7 @@ diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/
 +            return ExitCode::from(2);
 +        }
 +        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
-+        eprintln!("BUNNY NATIVE TRAINER release 0.1.2");
++        eprintln!("BUNNY NATIVE TRAINER release 0.1.3");
      }
      nativ64::windowing::set_backend(nativ64_vkx::window::backend());
      match img.run_main() {
@@ -61,7 +61,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs mod/n
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	2026-12-16 15:21:59.592676747 +0000
 @@ -0,0 +1,236 @@
-+//! Bunny's Native Trainer 0.1.2. GPL-3.0-or-later.
++//! Bunny's Native Trainer 0.1.3. GPL-3.0-or-later.
 +//! Handler IDs and RVAs from VISE's MIT-licensed 1.0.2.1 native map. The parent
 +//! install is gated by the full reviewed executable SHA-256. Also check each
 +//! handler's embedded ID in its own bounded code region before exposing a row.
@@ -343,12 +343,29 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script.rs mod/nativ64
          }
          let frame = bindings.call(Native::Frame, &[])[0] as u32;
          let id = bindings.call(Native::Thread, &[])[0] as i32;
-@@ -276,10 +287,19 @@
+@@ -270,16 +281,35 @@
+             self.election.admits(frame, id);
+             return (dropped || cancelled).then(|| Publication::Done(generation, note("Pick cancelled: script context changed.")));
+         }
+-        if !self.election.admits(frame, id) { return None; }
++        if !self.election.admits(frame, id) {
++            // A model needs a script with its own resource handler and creation
++            // token. Only a pending model may use another live script callback.
++            if self.election.elected.is_none_or(|(selected, _)| id != selected)
++                && !self.moves.active() && self.models.other_script(frame, id)
++                && h.player() == Some(expected) {
++                return self.models.tick(generation, bindings, h, expected, id)
++                    .map(|message| Publication::Done(generation, Outcome::Note(message)));
++            }
++            return None;
++        }
+         if h.player() == Some(expected) {
+             let read = [Native::Inventory, Native::Guid, Native::Item].into_iter().all(|n| bindings.has(n));
              super::edit::script_tick(generation, super::edit_money_usable(),
                                       || if read { bindings.cash() } else { None });
          }
 +        if h.player() == Some(expected) && !self.moves.active() {
-+            if let Some(message) = self.models.tick(generation, bindings, h, expected) {
++            if let Some(message) = self.models.tick(generation, bindings, h, expected, id) {
 +                return Some(Publication::Done(generation, Outcome::Note(message)));
 +            }
 +            if self.models.switching() { return None; }
@@ -3392,7 +3409,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/catalog
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,215 @@
 +//! Fixed, typed calls for the reviewed 1.0.2.1 image only.
 +use super::super::{Bindings, Cells, Context, Handler, Hooked, Native, Player};
 +use super::{Host, Ped, Pose, task};
@@ -3437,27 +3454,34 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +            return;
 +        }
 +    }
-+    let _ = BASE.set(b.base);
++    if task::bind_image(b.base) {
++        let _ = BASE.set(b.base);
++    } else {
++        eprintln!("Bunny: model changer unavailable (image permissions).");
++    }
 +}
 +pub(super) struct Title<'a> {
 +    pub b: &'a Bindings,
 +    pub h: &'a Hooked,
 +    pub expected: Player,
++    pub id: i32,
 +}
++#[repr(align(32))]
++struct Scratch([u64; 16]);
 +impl Title<'_> {
 +    fn call(&self, op: Op, input: &[u64]) -> u64 {
 +        let (rva, _, n, _) = SPECS[op as usize];
 +        if BASE.get() != Some(&self.b.base) || input.len() != n || n > 14 {
 +            return 0;
 +        }
-+        let mut args = Cells([0u64; 16]);
++        let mut args = Scratch([0; 16]);
 +        args.0[..n].copy_from_slice(input);
-+        let mut ret = Cells([0u64; 4]);
++        let mut ret = Scratch([0; 16]);
 +        let mut ctx = Context {
 +            args: args.0.as_mut_ptr(),
 +            ret: ret.0.as_mut_ptr(),
 +            argc: n as i32,
-+            retc: 4,
++            retc: 0, // reserved in the VISE native ABI
 +        };
 +        // SAFETY: private allowlist, verified mapped image, Windows x64
 +        // handler ABI, live script context and aligned, bounded cells.
@@ -3522,13 +3546,19 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +    fn release(&self, m: u64) {
 +        self.call(Release, &[m]);
 +    }
++    fn acquire(&self, scan: &mut task::Scan) -> Result<task::Permit, task::Wait> {
++        scan.next(self.b.base, self.id)
++    }
++    fn owns(&self, permit: task::Permit) -> bool {
++        permit.owns(self.b.base, self.id)
++    }
 +    fn spawn(
 +        &self,
-+        scan: &mut task::Scan,
++        permit: task::Permit,
 +        m: u64,
 +        p: Pose,
 +    ) -> Result<Option<Self::Job>, &'static str> {
-+        let Some((owner, token)) = scan.next(self.b.base) else {
++        let Some((owner, token)) = permit.submission(self.b.base, self.id) else {
 +            return Ok(None);
 +        };
 +        let [xy, z, heading] = coords(p);
@@ -3598,16 +3628,15 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,605 @@
 +//! The pinned build's asynchronous creation task, adapted from VISE's
 +//! scarlett_runtime.cpp and core_dll.cpp (licenses/VISE-MIT.txt).
-+//! Only the elected VM thread may enter here. No other process is accessed.
++//! Only the current VM callback may enter here. No other process is accessed.
 +use super::Ped;
 +
 +const PIN: usize = 0x0381a110;
 +const UNPIN: usize = 0x0205d410;
 +const RELEASE: usize = 0x00c18c80;
-+const PROGRAM: usize = 0x003dd2e0;
 +const PED_TYPE: u64 = 0x50c400f33d4a0d55;
 +
 +// The fixed patterns and relative call come from VISE's ped_spawn profile.
@@ -3651,61 +3680,254 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 +    Some(u32::from_le_bytes(bytes))
 +}
 +
++// The loader still owns the digest-checked mapping at bind time. Keep only
++// its section protections. VISE resolves GetProgram from the current VM's
++// vtable. The address in its source comment is not an ABI guarantee.
++const PAGE: usize = 4096;
++struct Image {
++    base: usize,
++    size: usize,
++    pages: Vec<i32>,
++}
++static IMAGE: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
++pub(super) fn bind_image(base: usize) -> bool {
++    crate::loader::current(base, |p| {
++        if p.base() as usize != base || p.size() > u32::MAX as usize {
++            return Ok(false);
++        }
++        let image = Image {
++            base,
++            size: p.size(),
++            pages: (0..p.size())
++                .step_by(PAGE)
++                .map(|r| p.protection(r as u32))
++                .collect(),
++        };
++        if !image.executable(base + PIN) {
++            return Ok(false);
++        }
++        Ok(IMAGE.set(image).is_ok())
++    })
++    .unwrap_or(false)
++}
++impl Image {
++    fn flags(&self, address: usize) -> Option<i32> {
++        let rva = address.checked_sub(self.base)?;
++        if rva >= self.size {
++            return None;
++        }
++        self.pages.get(rva / PAGE).copied()
++    }
++    fn executable(&self, address: usize) -> bool {
++        self.flags(address)
++            .is_some_and(|p| p & (libc::PROT_EXEC | libc::PROT_WRITE) == libc::PROT_EXEC)
++    }
++    fn vtable(&self, address: usize) -> bool {
++        let readable = |p| {
++            self.flags(p)
++                .is_some_and(|f| f & (libc::PROT_READ | libc::PROT_WRITE) == libc::PROT_READ)
++        };
++        address % 8 == 0 && readable(address) && address.checked_add(39).is_some_and(readable)
++    }
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
++pub(super) enum Wait {
++    Tls,
++    Vm,
++    Resources,
++    Collector,
++    Frames,
++    Getter,
++    Program,
++    Ranges,
++    Records,
++    Token,
++}
++impl Wait {
++    pub(super) fn label(self) -> &'static str {
++        match self {
++            Self::Tls => "thread data",
++            Self::Vm => "active script",
++            Self::Resources => "script resources",
++            Self::Collector => "task owner",
++            Self::Frames => "script frames",
++            Self::Getter => "program getter",
++            Self::Program => "script program",
++            Self::Ranges => "task table",
++            Self::Records => "task records",
++            Self::Token => "creation token",
++        }
++    }
++}
++
++#[derive(Clone, Copy, PartialEq, Eq)]
 +struct Context {
 +    owner: usize,
 +    vm: usize,
++    resources: usize,
 +}
-+fn context(base: usize) -> Option<Context> {
-+    // nativ64-loader places the main image in static TLS slot zero. Read
-+    // the running thread's TEB without installing or modifying a TLS slot.
++fn context(base: usize) -> Result<Context, Wait> {
++    // The main image occupies static TLS slot zero in nativ64.
 +    let mut teb = 0usize;
 +    const ARCH_GET_GS: libc::c_int = 0x1004;
-+    if unsafe { libc::syscall(libc::SYS_arch_prctl, ARCH_GET_GS, &mut teb) } != 0 {
-+        return None;
++    if unsafe { libc::syscall(libc::SYS_arch_prctl, ARCH_GET_GS, &mut teb as *mut usize) } != 0 {
++        return Err(Wait::Tls);
 +    }
-+    let block = ptr(ptr(teb, 0x58)?, 0)?;
-+    let owner = ptr(block, 0x1470)?;
-+    let vm = ptr(block, 0x1478)?;
-+    let index = number(block, 0x1458)? as usize;
-+    if index >= 1024 {
-+        return None;
-+    }
-+    let state = ptr(base, 0x0abc3b80 + 0xb8 + 8 * index)?;
-+    read(state, 0, &mut [0; 0xa0])?;
-+    read(owner, 0x17d0, &mut [0; 4])?;
-+    Some(Context { owner, vm })
++    let block = ptr(teb, 0x58).and_then(|a| ptr(a, 0)).ok_or(Wait::Tls)?;
++    let vm = ptr(block, 0x1478).ok_or(Wait::Vm)?;
++    // REQUEST_MODEL registers the resource with this script's handler.
++    let resources = ptr(vm, 8)
++        .and_then(|t| ptr(t, 0x378))
++        .ok_or(Wait::Resources)?;
++    let owner = ptr(block, 0x1470).ok_or(Wait::Collector)?;
++    let index = number(block, 0x1458)
++        .filter(|i| *i < 1024)
++        .ok_or(Wait::Collector)? as usize;
++    let state = ptr(base, 0x0abc3b80 + 0xb8 + 8 * index).ok_or(Wait::Collector)?;
++    read(state, 0, &mut [0; 0xa0]).ok_or(Wait::Collector)?;
++    read(owner, 0x17d0, &mut [0; 4]).ok_or(Wait::Collector)?;
++    Ok(Context {
++        owner,
++        vm,
++        resources,
++    })
 +}
 +
-+fn program(base: usize, vm: usize) -> Option<usize> {
-+    let bottom = ptr(vm, 0x40)?;
-+    let frame = ptr(vm, 0x48)?;
-+    if frame.checked_sub(bottom)? > 0x100000 {
++// GetProgram walks backward to the first frame with a nonzero +0x18.
++// Check that its walk can terminate, including when both endpoints are empty.
++fn live_frame(
++    bottom: usize,
++    mut current: usize,
++    mut field: impl FnMut(usize) -> Option<u64>,
++) -> bool {
++    const STRIDE: usize = 0x38;
++    if current < bottom || current - bottom > 0x100000 {
++        return false;
++    }
++    for _ in 0..512 {
++        match field(current) {
++            Some(0) if current - bottom >= STRIDE => current -= STRIDE,
++            Some(v) => return v != 0,
++            None => return false,
++        }
++    }
++    false
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, Default)]
++struct Program {
++    address: usize,
++    tab: usize,
++    count: u32,
++}
++fn program(base: usize, vm: usize) -> Result<Program, Wait> {
++    let image = IMAGE.get().filter(|i| i.base == base).ok_or(Wait::Getter)?;
++    let bottom = ptr(vm, 0x40).ok_or(Wait::Frames)?;
++    let frame = ptr(vm, 0x48).ok_or(Wait::Frames)?;
++    if !live_frame(bottom, frame, |at| {
++        let mut bytes = [0; 8];
++        read(at, 0x18, &mut bytes)?;
++        Some(u64::from_le_bytes(bytes))
++    }) {
++        return Err(Wait::Frames);
++    }
++    let table = ptr(vm, 0)
++        .filter(|&t| image.vtable(t))
++        .ok_or(Wait::Getter)?;
++    let entry = ptr(table, 0x20)
++        .filter(|&a| image.executable(a))
++        .ok_or(Wait::Getter)?;
++    // SAFETY: active VM on this callback, bounded live frames and read-only
++    // vtable slot 4 targeting executable code in the verified image.
++    let get: unsafe extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(entry) };
++    let address = unsafe { get(vm) };
++    if address < 0x10000 {
++        return Err(Wait::Program);
++    }
++    let count = number(address, 0x144)
++        .filter(|n| (1..=64).contains(n))
++        .ok_or(Wait::Ranges)?;
++    let tab = ptr(address, 0x148).ok_or(Wait::Ranges)?;
++    Ok(Program {
++        address,
++        tab,
++        count,
++    })
++}
++
++#[derive(Clone, Copy)]
++pub(super) struct Permit {
++    pub(super) id: i32,
++    ctx: Context,
++    prog: Program,
++    token: u32,
++}
++impl Permit {
++    #[cfg(test)]
++    pub(super) fn fixture(id: i32) -> Self {
++        Self {
++            id,
++            ctx: Context {
++                owner: 1,
++                vm: 1,
++                resources: 1,
++            },
++            prog: Program::default(),
++            token: 1,
++        }
++    }
++    pub(super) fn owns(self, base: usize, id: i32) -> bool {
++        self.id == id && context(base) == Ok(self.ctx)
++    }
++    pub(super) fn submission(self, base: usize, id: i32) -> Option<(usize, u32)> {
++        if !self.owns(base, id) || program(base, self.ctx.vm).ok()? != self.prog {
++            return None;
++        }
++        // A table can change in place during streaming. Recheck the exact
++        // record in this program before passing the token to the handler.
++        for i in 0..self.prog.count {
++            let Some((data, first, end)) = range(self.prog.tab, i, &read) else {
++                continue;
++            };
++            if (first..end).contains(&self.token) {
++                let mut bytes = [0; 8];
++                read(data, (self.token - first) as usize * 136 + 16, &mut bytes)?;
++                return (bytes == PED_TYPE.to_le_bytes()).then_some((self.ctx.owner, self.token));
++            }
++        }
++        None
++    }
++}
++
++type Reader<'a> = &'a dyn Fn(usize, usize, &mut [u8]) -> Option<()>;
++fn range(tab: usize, i: u32, read: Reader<'_>) -> Option<(usize, u32, u32)> {
++    let mut item = [0; 24];
++    read(tab, i as usize * 24, &mut item)?;
++    let module = usize::from_le_bytes(item[..8].try_into().unwrap());
++    let first = u32::from_le_bytes(item[16..20].try_into().unwrap());
++    let end = u32::from_le_bytes(item[20..24].try_into().unwrap());
++    if module < 0x10000 || first >= end || end - first > 200000 {
 +        return None;
 +    }
-+    // The program getter searches backwards through VM frames. Require
-+    // readable endpoints and a nonempty frame before entering the getter.
-+    let mut head = [0; 32];
-+    let mut tail = [0; 32];
-+    read(bottom, 0, &mut head)?;
-+    read(frame, 0, &mut tail)?;
-+    if head[24..] == [0; 8] && tail[24..] == [0; 8] {
-+        return None;
-+    }
-+    let table = ptr(vm, 0)?;
-+    if !(base..base + 0x0b06d000 - 40).contains(&table) || ptr(table, 0x20)? != base + PROGRAM {
-+        return None;
-+    }
-+    // SAFETY: fixed digest, active script VM, verified vtable slot and ABI.
-+    let get: unsafe extern "win64" fn(usize) -> usize =
-+        unsafe { std::mem::transmute(base + PROGRAM) };
-+    Some(unsafe { get(vm) })
++    let mut bytes = [0; 8];
++    read(module, 0x30, &mut bytes)?;
++    let data = usize::from_le_bytes(bytes);
++    (data >= 0x10000).then_some((data, first, end))
 +}
 +
 +#[derive(Default)]
-+pub(super) struct Scan {
-+    identity: (usize, usize, u32),
++struct Cursor {
++    prog: Program,
 +    range: u32,
 +    offset: u32,
++    retry: Option<std::time::Instant>,
++    found_records: bool,
++}
++#[derive(Default)]
++pub(super) struct Scan {
++    cursors: std::collections::VecDeque<Cursor>,
++    pub(super) progress: Option<Wait>,
 +}
 +fn find_in_block(bytes: &[u8], start: u32) -> Option<u32> {
 +    bytes.chunks_exact(136).enumerate().find_map(|(i, r)| {
@@ -3714,49 +3936,86 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 +    })
 +}
 +impl Scan {
-+    // At most 32 batches of 64 records per tick. Re-resolve the VM on
-+    // each call. Cursors from a different program are never reused.
-+    pub(super) fn next(&mut self, base: usize) -> Option<(usize, u32)> {
++    pub(super) fn next(&mut self, base: usize, id: i32) -> Result<Permit, Wait> {
 +        let ctx = context(base)?;
 +        let prog = program(base, ctx.vm)?;
-+        let count = number(prog, 0x144)?;
-+        let tab = ptr(prog, 0x148)?;
-+        if !(1..=64).contains(&count) {
-+            return None;
++        let token = self.search(prog, std::time::Instant::now(), &read)?;
++        Ok(Permit {
++            id,
++            ctx,
++            prog,
++            token,
++        })
++    }
++    fn search(
++        &mut self,
++        prog: Program,
++        now: std::time::Instant,
++        read: Reader<'_>,
++    ) -> Result<u32, Wait> {
++        // Interleaved callbacks must neither reset each other's cursor nor
++        // share a token. Keep bounded per-program progress for one request.
++        let pos = self.cursors.iter().position(|c| c.prog == prog);
++        let mut c = pos.and_then(|i| self.cursors.remove(i)).unwrap_or(Cursor {
++            prog,
++            ..Cursor::default()
++        });
++        let result = c.advance(now, read);
++        if self.cursors.len() >= 32 {
++            self.cursors.pop_front();
 +        }
-+        let identity = (prog, tab, count);
-+        if self.identity != identity {
++        self.cursors.push_back(c);
++        result
++    }
++}
++impl Cursor {
++    fn advance(&mut self, now: std::time::Instant, read: Reader<'_>) -> Result<u32, Wait> {
++        if let Some(retry) = self.retry {
++            if now < retry {
++                return Err(if self.found_records {
++                    Wait::Token
++                } else {
++                    Wait::Records
++                });
++            }
 +            *self = Self {
-+                identity,
++                prog: self.prog,
 +                ..Self::default()
 +            };
 +        }
 +        let mut batch = [0; 64 * 136];
-+        let mut remaining = 32;
-+        while self.range < count && remaining > 0 {
-+            let at = self.range as usize * 24;
-+            let first = number(tab, at + 16)?;
-+            let end = number(tab, at + 20)?;
-+            let length = end.saturating_sub(first);
-+            if length <= 200000
-+                && self.offset < length
-+                && let Some(data) = ptr(tab, at).and_then(|m| ptr(m, 0x30))
++        let mut budget = 16;
++        while self.range < self.prog.count && budget > 0 {
++            budget -= 1;
++            if let Some((data, first, end)) = range(self.prog.tab, self.range, read)
++                && self.offset < end - first
 +            {
-+                let n = (length - self.offset).min(64);
++                let n = (end - first - self.offset).min(64);
 +                let bytes = &mut batch[..n as usize * 136];
-+                remaining -= 1;
 +                if read(data, self.offset as usize * 136, bytes).is_some() {
++                    self.found_records = true;
 +                    if let Some(token) = find_in_block(bytes, first + self.offset) {
-+                        return Some((ctx.owner, token));
++                        return Ok(token);
 +                    }
 +                    self.offset += n;
-+                    continue;
++                    if first + self.offset < end {
++                        continue;
++                    }
 +                }
 +            }
 +            self.range += 1;
 +            self.offset = 0;
 +        }
-+        None
++        // Do not permanently cache a miss. A module or its records can
++        // become readable after the first visit, with the same table address.
++        if self.range >= self.prog.count {
++            self.retry = Some(now + std::time::Duration::from_millis(250));
++        }
++        Err(if self.found_records {
++            Wait::Token
++        } else {
++            Wait::Records
++        })
 +    }
 +}
 +
@@ -3777,7 +4036,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 +impl Task {
 +    pub(super) fn pin(base: usize, owner: usize, task: usize) -> Option<Self> {
 +        read(task, 0, &mut [0; 64])?;
-+        if context(base)?.owner != owner {
++        if context(base).ok()?.owner != owner {
 +            return None;
 +        }
 +        let mut holder = Box::<Holder>::default();
@@ -3789,7 +4048,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 +        (handle & 0x8000000f == 0x80000002).then_some(Self { owner, holder })
 +    }
 +    fn result(&self, base: usize) -> Option<Poll> {
-+        if context(base)?.owner != self.owner {
++        if context(base).ok()?.owner != self.owner {
 +            return None;
 +        }
 +        let index = ((self.holder.0[0] as u32 >> 4) & 0xffffff) as usize;
@@ -3862,11 +4121,123 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 +        data[0x12] = 6;
 +        assert!(matches!(decode(&data), Some(Poll::Failed)));
 +    }
++
++    #[test]
++    fn program_walk_accepts_a_live_inner_frame_and_stops_before_underflow() {
++        let start = 0x21000;
++        let last = start + 0x70;
++        assert!(live_frame(start, last, |at| Some(if at == start + 0x38 {
++            0x10000
++        } else {
++            0
++        })));
++        assert!(live_frame(start, start, |_| Some(1)));
++        assert!(!live_frame(start, last, |at| {
++            assert!(at >= start);
++            Some(0)
++        }));
++        assert!(!live_frame(start, last, |_| None));
++        assert!(!live_frame(start, start - 1, |_| panic!("empty stack")));
++        assert!(!live_frame(start, start + 0x100001, |_| panic!(
++            "unbounded stack"
++        )));
++    }
++
++    #[test]
++    fn getter_must_belong_to_executable_image_code_and_a_read_only_vtable() {
++        let base = 0x10000;
++        let image = Image {
++            base,
++            size: PAGE * 3,
++            pages: vec![
++                libc::PROT_READ,
++                libc::PROT_READ | libc::PROT_EXEC,
++                libc::PROT_READ | libc::PROT_WRITE,
++            ],
++        };
++        assert!(image.vtable(base + 64));
++        assert!(image.executable(base + PAGE + 96));
++        assert!(!image.executable(base));
++        assert!(!image.executable(base + 2 * PAGE));
++        assert!(!image.executable(base + 3 * PAGE));
++        assert!(!image.vtable(base + 2 * PAGE - 16));
++        assert!(!image.vtable(base + 2 * PAGE));
++        assert!(!image.vtable(base - 8));
++        assert!(!image.vtable(usize::MAX));
++    }
++
++    // Fake the documented 24-byte ranges and 136-byte records. The resolver
++    // uses the same bounded reader interface as it does on a live callback.
++    const TEST: Program = Program {
++        address: 0x20000,
++        tab: 0x30000,
++        count: 1,
++    };
++    const OTHER: Program = Program {
++        address: 0x40000,
++        tab: 0x50000,
++        count: 1,
++    };
++    fn records(at: usize, off: usize, out: &mut [u8]) -> Option<()> {
++        let module = 0x60000usize;
++        let data = 0x70000usize;
++        if at == TEST.tab || at == OTHER.tab {
++            if off != 0 {
++                return None;
++            }
++            out[..8].copy_from_slice(&module.to_le_bytes());
++            let first = if at == TEST.tab { 42u32 } else { 3200 };
++            out[16..20].copy_from_slice(&first.to_le_bytes());
++            out[20..24].copy_from_slice(&(first + 1025).to_le_bytes());
++        } else if at == module && off == 0x30 {
++            out.copy_from_slice(&data.to_le_bytes());
++        } else if at == data {
++            out.fill(0);
++            let hit = 1024 * 136 + 16;
++            if off <= hit && off + out.len() >= hit + 8 {
++                out[hit - off..hit - off + 8].copy_from_slice(&PED_TYPE.to_le_bytes());
++            }
++        } else {
++            return None;
++        }
++        Some(())
++    }
++    #[test]
++    fn alternating_programs_resume_their_own_scans_and_use_relative_tokens() {
++        let (mut scan, now) = (Scan::default(), std::time::Instant::now());
++        assert_eq!(scan.search(TEST, now, &records), Err(Wait::Token));
++        assert_eq!(scan.search(OTHER, now, &records), Err(Wait::Token));
++        assert_eq!(scan.search(TEST, now, &records), Ok(42 + 1024));
++        assert_eq!(scan.search(OTHER, now, &records), Ok(3200 + 1024));
++    }
++    #[test]
++    fn unavailable_records_are_retried_without_changing_the_program() {
++        let (mut scan, now) = (Scan::default(), std::time::Instant::now());
++        let later = now + std::time::Duration::from_millis(250);
++        assert_eq!(scan.search(TEST, now, &|_, _, _| None), Err(Wait::Records));
++        assert_eq!(
++            scan.search(TEST, now, &|_, _, _| panic!("retry spin")),
++            Err(Wait::Records)
++        );
++        assert_eq!(scan.search(TEST, later, &records), Err(Wait::Token));
++        assert_eq!(scan.search(TEST, later, &records), Ok(42 + 1024));
++    }
++    #[test]
++    fn program_address_with_a_new_table_cannot_inherit_the_old_cursor() {
++        let (mut scan, now) = (Scan::default(), std::time::Instant::now());
++        let changed = Program {
++            tab: OTHER.tab,
++            ..TEST
++        };
++        assert_eq!(scan.search(TEST, now, &records), Err(Wait::Token));
++        assert_eq!(scan.search(changed, now, &records), Err(Wait::Token));
++        assert_eq!(scan.search(changed, now, &records), Ok(3200 + 1024));
++    }
 +}
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,380 @@
 +use super::*;
 +use std::cell::{Cell, RefCell};
 +use std::collections::HashSet;
@@ -3882,6 +4253,9 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +    accept: Cell<bool>,
 +    streaming: Cell<bool>,
 +    token: Cell<bool>,
++    id: Cell<i32>,
++    loads: RefCell<Vec<u64>>,
++    program: Cell<bool>,
 +    finished: Cell<bool>,
 +    deleted: RefCell<Vec<Ped>>,
 +    hidden: RefCell<Vec<(Ped, bool)>>,
@@ -3897,6 +4271,9 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +            accept: Cell::new(true),
 +            streaming: Cell::new(true),
 +            token: Cell::new(true),
++            id: Cell::new(1),
++            loads: RefCell::default(),
++            program: Cell::new(true),
 +            finished: Cell::new(true),
 +            deleted: RefCell::default(),
 +            hidden: RefCell::default(),
@@ -3925,21 +4302,34 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +    fn valid(&self, m: u64) -> bool {
 +        matches!(m, 20 | 30)
 +    }
-+    fn load(&self, _: u64) {}
++    fn load(&self, m: u64) {
++        self.loads.borrow_mut().push(m);
++    }
 +    fn loaded(&self, _: u64) -> bool {
 +        self.streaming.get()
 +    }
 +    fn release(&self, m: u64) {
 +        self.releases.borrow_mut().push(m);
 +    }
++    fn acquire(&self, _: &mut task::Scan) -> Result<task::Permit, task::Wait> {
++        if self.token.get() {
++            Ok(task::Permit::fixture(self.id.get()))
++        } else {
++            Err(task::Wait::Token)
++        }
++    }
++    fn owns(&self, permit: task::Permit) -> bool {
++        self.id.get() == permit.id
++    }
 +    fn spawn(
 +        &self,
-+        _: &mut task::Scan,
++        permit: task::Permit,
 +        m: u64,
 +        p: Pose,
 +    ) -> Result<Option<Self::Job>, &'static str> {
 +        assert_eq!(p.y, 101.5);
-+        if !self.token.get() {
++        assert!(self.owns(permit));
++        if !self.program.get() {
 +            return Ok(None);
 +        }
 +        Ok(Some(self.spawned.get().unwrap_or(if m == 20 {
@@ -3983,7 +4373,8 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +}
 +type State = Keeper<Ped>;
 +fn start(s: &mut State, h: &Fixture, t: Instant, action: Action) {
-+    assert!(s.begin(h, 1, t, action).contains("Loading"));
++    assert!(s.begin(h, 1, t, action).contains("Finding"));
++    assert!(s.advance(h, 1, t).unwrap().contains("Streaming"));
 +    assert!(s.advance(h, 1, t).unwrap().contains("Preparing"));
 +}
 +fn switch(s: &mut State, h: &Fixture, t: Instant, action: Action, to: Ped) {
@@ -4040,18 +4431,78 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +    assert!(h.swaps.borrow().is_empty());
 +}
 +#[test]
-+fn missing_token_and_stream_timeout_release_the_model_once() {
++fn missing_token_never_requests_a_model_and_allows_retry() {
++    let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
++    h.token.set(false);
++    s.begin(&h, 1, t, FIRST);
++    assert!(s.advance(&h, 1, t).unwrap().contains("creation token"));
++    assert!(s.advance(&h, 1, t).is_none());
++    assert!(
++        s.advance(&h, 1, t + LIMIT)
++            .unwrap()
++            .contains("Script search timed out")
++    );
++    assert!(h.loads.borrow().is_empty() && h.releases.borrow().is_empty());
++    assert!(h.swaps.borrow().is_empty());
++    h.token.set(true);
++    switch(&mut s, &h, t + LIMIT, SECOND, C);
++}
++#[test]
++fn stream_and_revalidation_timeouts_release_once() {
 +    for loaded in [true, false] {
 +        let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
 +        h.streaming.set(loaded);
-+        h.token.set(false);
++        h.program.set(false);
 +        s.begin(&h, 1, t, FIRST);
-+        assert!(s.advance(&h, 1, t).is_none());
-+        assert!(s.advance(&h, 1, t + LIMIT).unwrap().contains("timed out"));
++        assert!(s.advance(&h, 1, t).unwrap().contains("Streaming"));
++        assert_eq!(s.advance(&h, 1, t).is_some(), loaded);
++        let reason = s.advance(&h, 1, t + LIMIT).unwrap();
++        assert!(reason.contains(if loaded {
++            "creation token timed out"
++        } else {
++            "Streaming timed out"
++        }));
 +        assert!(s.advance(&h, 1, t + LIMIT).is_none());
++        assert_eq!(*h.loads.borrow(), [20]);
 +        assert_eq!(*h.releases.borrow(), [20]);
 +        assert!(h.swaps.borrow().is_empty());
 +    }
++}
++#[test]
++fn a_second_script_can_supply_the_missing_token_and_owns_the_load() {
++    let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
++    assert!(!s.other_script(1, 2));
++    h.token.set(false);
++    s.begin(&h, 1, t, FIRST);
++    s.advance(&h, 1, t);
++    assert!(h.loads.borrow().is_empty());
++    assert!(!s.other_script(1, -1));
++    assert!(s.other_script(1, 2));
++    assert!(!s.other_script(1, 2));
++    h.token.set(true);
++    h.id.set(2);
++    assert!(s.advance(&h, 1, t).unwrap().contains("Streaming"));
++    assert!(!s.other_script(2, 3));
++    h.id.set(1);
++    assert!(s.advance(&h, 1, t).is_none());
++    assert!(h.releases.borrow().is_empty());
++    h.id.set(2);
++    assert!(s.other_script(2, 2));
++    assert!(s.advance(&h, 1, t).unwrap().contains("Preparing"));
++    assert!(s.advance(&h, 1, t).unwrap().contains("Waiting"));
++    assert_eq!(*h.loads.borrow(), [20]);
++    assert_eq!(*h.releases.borrow(), [20]);
++    assert_eq!(*h.swaps.borrow(), [B]);
++}
++#[test]
++fn lost_script_cannot_release_another_scripts_resources() {
++    let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
++    s.begin(&h, 1, t, FIRST);
++    s.advance(&h, 1, t);
++    h.id.set(3);
++    assert!(s.advance(&h, 1, t + LIMIT).unwrap().contains("went away"));
++    assert!(h.releases.borrow().is_empty() && h.swaps.borrow().is_empty());
++    assert!(matches!(s.step, Step::Idle));
 +}
 +#[test]
 +fn stale_and_timed_out_jobs_drain_without_transferring_control() {
@@ -4142,13 +4593,38 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +        .valid()
 +    );
 +}
++
++#[test]
++fn discovery_rotates_over_busy_frames_and_deduplicates_callbacks() {
++    let mut v = Visits::default();
++    for frame in 0..3 {
++        for id in 1..=12 {
++            assert_eq!(v.admit(frame, id, true), (id - 1) / 4 == frame as i32);
++            assert!(!v.admit(frame, id, true));
++        }
++    }
++    assert!(v.admit(3, 1, true));
++    assert!(v.admit(4, 11, false));
++}
++#[test]
++fn donnie_and_the_next_selection_keep_distinct_catalog_hashes() {
++    let all = catalog::GROUPS[1..]
++        .iter()
++        .flat_map(|(_, m)| m.iter())
++        .copied()
++        .collect::<Vec<_>>();
++    let i = all.iter().position(|m| m.0 == "cs_donnie").unwrap();
++    assert_eq!(all[i].1, 0x83F67AB793458094);
++    assert_eq!(all[i + 1].0, "cs_dook");
++    assert_ne!(all[i].1, all[i + 1].1);
++}
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,604 @@
 +//! Bunny's Native Trainer • single-player, session-local model changes.
 +//! Adapted from VISE's model changer (MIT, copyright 2026 letilav0).
-+//! The menu only submits requests. All native work runs on the elected tick.
++//! The menu only submits requests. The live script owning a request handles loading, creation and release.
 +pub(crate) mod catalog;
 +mod engine;
 +mod task;
@@ -4242,9 +4718,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +    fn load(&self, m: u64);
 +    fn loaded(&self, m: u64) -> bool;
 +    fn release(&self, m: u64);
++    fn acquire(&self, scan: &mut task::Scan) -> Result<task::Permit, task::Wait>;
++    fn owns(&self, permit: task::Permit) -> bool;
 +    fn spawn(
 +        &self,
-+        scan: &mut task::Scan,
++        permit: task::Permit,
 +        m: u64,
 +        p: Pose,
 +    ) -> Result<Option<Self::Job>, &'static str>;
@@ -4268,11 +4746,16 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +}
 +
 +#[derive(Clone, Copy)]
-+struct Load {
++struct Search {
 +    generation: u64,
 +    from: Actor,
 +    model: Model,
 +    started: Instant,
++}
++struct Load {
++    request: Search,
++    permit: task::Permit,
++    streamed: bool,
 +}
 +struct Handover {
 +    from: Actor,
@@ -4283,7 +4766,8 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +}
 +enum Step<J> {
 +    Idle,
-+    Loading(Load, task::Scan),
++    Seeking(Search, task::Scan),
++    Loading(Load),
 +    Creating(Load, J),
 +    // A timed-out task must settle before another can be submitted.
 +    Draining(Load, J),
@@ -4292,6 +4776,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +pub(super) struct Keeper<J = task::Task> {
 +    session: u64,
 +    step: Step<J>,
++    visits: Visits,
 +    // Only the confirmed, trainer-created replacement may be deleted.
 +    original: Option<Actor>,
 +    replacement: Option<Actor>,
@@ -4301,9 +4786,42 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +        Self {
 +            session: 0,
 +            step: Step::Idle,
++            visits: Visits::default(),
 +            original: None,
 +            replacement: None,
 +        }
++    }
++}
++// Limit the discovery work per frame. Never process repeated calls in the
++// same script or let other trainer features move off the elected callback.
++#[derive(Default)]
++struct Visits {
++    frame: Option<u32>,
++    ids: Vec<i32>,
++    skip: usize,
++}
++impl Visits {
++    fn admit(&mut self, frame: u32, id: i32, seeking: bool) -> bool {
++        const BUDGET: usize = 4;
++        if id <= 0 {
++            return false;
++        }
++        if self.frame != Some(frame) {
++            // Rotate the four slots when many scripts run in the same order.
++            self.skip = if self.skip + BUDGET < self.ids.len() {
++                self.skip + BUDGET
++            } else {
++                0
++            };
++            self.frame = Some(frame);
++            self.ids.clear();
++        }
++        let index = self.ids.len();
++        if self.ids.contains(&id) || index >= 128 {
++            return false;
++        }
++        self.ids.push(id);
++        !seeking || (self.skip..self.skip + BUDGET).contains(&index)
 +    }
 +}
 +const LIMIT: Duration = Duration::from_secs(18);
@@ -4323,6 +4841,15 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +    }
 +    pub(super) fn switching(&self) -> bool {
 +        matches!(self.step, Step::Switching(_))
++    }
++    pub(super) fn other_script(&mut self, frame: u32, id: i32) -> bool {
++        match &self.step {
++            Step::Seeking(..) => self.visits.admit(frame, id, true),
++            Step::Loading(l) | Step::Creating(l, _) | Step::Draining(l, _) => {
++                l.permit.id == id && self.visits.admit(frame, id, false)
++            }
++            Step::Idle | Step::Switching(_) => false,
++        }
 +    }
 +    fn discard(&self, h: &impl Host<Job = J>, candidate: Actor, previous: Actor) {
 +        if candidate.ped != previous.ped
@@ -4386,9 +4913,8 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +                if h.current() != Some(from) {
 +                    return CANCELLED.into();
 +                }
-+                h.load(model.1);
-+                self.step = Step::Loading(
-+                    Load {
++                self.step = Step::Seeking(
++                    Search {
 +                        generation,
 +                        from,
 +                        model,
@@ -4396,7 +4922,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +                    },
 +                    task::Scan::default(),
 +                );
-+                format!("Loading {}...", model.0)
++                format!("Finding a script for {}...", model.0)
 +            }
 +        }
 +    }
@@ -4480,33 +5006,95 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +    fn advance(&mut self, h: &impl Host<Job = J>, generation: u64, now: Instant) -> Option<String> {
 +        match std::mem::replace(&mut self.step, Step::Idle) {
 +            Step::Idle => None,
-+            Step::Loading(mut load, mut scan) => {
-+                let (name, m) = load.model;
-+                let failure = if load.generation != generation || h.current() != Some(load.from) {
-+                    CANCELLED
-+                } else if now.duration_since(load.started) >= LIMIT {
-+                    "Loading timed out. No compatible script context or model."
-+                } else if !h.loaded(m) {
-+                    self.step = Step::Loading(load, scan);
-+                    return None;
-+                } else if let Some(pose) =
-+                    h.pose(load.from.ped).map(Pose::ahead).filter(|p| p.valid())
-+                {
-+                    match h.spawn(&mut scan, m, pose) {
-+                        Ok(Some(job)) => {
-+                            load.started = now;
-+                            self.step = Step::Creating(load, job);
-+                            return Some(format!("Preparing {name}..."));
++            Step::Seeking(mut request, mut scan) => {
++                if request.generation != generation {
++                    return Some(CANCELLED.into());
++                }
++                if now.duration_since(request.started) >= LIMIT {
++                    let why = scan.progress.unwrap_or(task::Wait::Vm).label();
++                    return Some(format!("Script search timed out ({why})."));
++                }
++                match h.acquire(&mut scan) {
++                    Err(reason) => {
++                        let changed = scan.progress.is_none_or(|last| last < reason);
++                        if changed {
++                            scan.progress = Some(reason);
 +                        }
-+                        Ok(None) => {
-+                            self.step = Step::Loading(load, scan);
++                        self.step = Step::Seeking(request, scan);
++                        changed.then(|| format!("Waiting for {}...", reason.label()))
++                    }
++                    Ok(permit) => {
++                        if h.current() != Some(request.from) {
++                            return Some(CANCELLED.into());
++                        }
++                        if h.pose(request.from.ped).is_none() {
++                            return Some(ON_FOOT.into());
++                        }
++                        if !h.owns(permit) {
++                            self.step = Step::Seeking(request, scan);
 +                            return None;
 +                        }
-+                        Err(reason) => reason,
++                        let (name, m) = request.model;
++                        h.load(m);
++                        request.started = now;
++                        self.step = Step::Loading(Load {
++                            request,
++                            permit,
++                            streamed: false,
++                        });
++                        Some(format!("Streaming {name}..."))
 +                    }
-+                } else {
-+                    ON_FOOT
-+                };
++                }
++            }
++            Step::Loading(mut load) => {
++                let request = load.request;
++                let (name, m) = request.model;
++                let expired = now.duration_since(request.started) >= LIMIT;
++                if !h.owns(load.permit) {
++                    // A script that exited takes its registered resources
++                    // with it. Never unregister them on another script.
++                    if expired || request.generation != generation {
++                        return Some("Loading stopped. The owning script went away.".into());
++                    }
++                    self.step = Step::Loading(load);
++                    return None;
++                }
++                let failure =
++                    if request.generation != generation || h.current() != Some(request.from) {
++                        CANCELLED
++                    } else if expired {
++                        if load.streamed {
++                            "Loaded, but the creation token timed out."
++                        } else {
++                            "Streaming timed out. Try another model."
++                        }
++                    } else if !h.loaded(m) {
++                        self.step = Step::Loading(load);
++                        return None;
++                    } else if let Some(pose) = h
++                        .pose(request.from.ped)
++                        .map(Pose::ahead)
++                        .filter(|p| p.valid())
++                    {
++                        match h.spawn(load.permit, m, pose) {
++                            Ok(Some(job)) => {
++                                load.request.started = now;
++                                self.step = Step::Creating(load, job);
++                                return Some(format!("Preparing {name}..."));
++                            }
++                            Ok(None) => {
++                                let first = !load.streamed;
++                                load.streamed = true;
++                                self.step = Step::Loading(load);
++                                return first.then(|| {
++                                    "Model loaded. Waiting for the original script program.".into()
++                                });
++                            }
++                            Err(reason) => reason,
++                        }
++                    } else {
++                        ON_FOOT
++                    };
 +                h.release(m);
 +                Some(failure.into())
 +            }
@@ -4516,11 +5104,20 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +                    Step::Creating(l, j) | Step::Draining(l, j) => (l, j),
 +                    _ => unreachable!(),
 +                };
-+                let (label, m) = load.model;
++                let (label, m) = load.request.model;
++                let owner = h.owns(load.permit);
++                if !owner
++                    && !retiring
++                    && generation == load.request.generation
++                    && now.duration_since(load.request.started) < LIMIT
++                {
++                    self.step = Step::Creating(load, job);
++                    return None;
++                }
 +                let cancel = retiring
-+                    || load.generation != generation
-+                    || now.duration_since(load.started) >= LIMIT
-+                    || h.current() != Some(load.from);
++                    || load.request.generation != generation
++                    || now.duration_since(load.request.started) >= LIMIT
++                    || h.current() != Some(load.request.from);
 +                let result = h.poll(&mut job);
 +                if matches!(result, task::Poll::Pending) {
 +                    self.step = if cancel {
@@ -4531,29 +5128,31 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +                    return (cancel && !retiring)
 +                        .then(|| "Cancelled. Waiting for the creation task to finish.".into());
 +                }
-+                h.release(m);
++                if owner {
++                    h.release(m);
++                }
 +                let task::Poll::Ready(ped) = result else {
 +                    return Some("Creation refused. No change made.".into());
 +                };
 +                let to = Actor { ped, hash: m };
-+                if ped == load.from.ped
++                if ped == load.request.from.ped
 +                    || self.original.is_some_and(|a| a.ped == ped)
 +                    || !h.exists(to)
 +                {
 +                    return Some("Unexpected model or handle. Switch refused.".into());
 +                }
 +                if cancel {
-+                    self.discard(h, to, load.from);
++                    self.discard(h, to, load.request.from);
 +                    return Some("Pending change discarded.".into());
 +                }
-+                let Some(pose) = h.pose(load.from.ped) else {
-+                    self.discard(h, to, load.from);
++                let Some(pose) = h.pose(load.request.from.ped) else {
++                    self.discard(h, to, load.request.from);
 +                    return Some(ON_FOOT.into());
 +                };
 +                Some(self.handover(
 +                    h,
 +                    Handover {
-+                        from: load.from,
++                        from: load.request.from,
 +                        to,
 +                        pose,
 +                        started: now,
@@ -4573,6 +5172,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +        b: &Bindings,
 +        h: &Hooked,
 +        expected: Player,
++        id: i32,
 +    ) -> Option<String> {
 +        if !ready() {
 +            return None;
@@ -4583,7 +5183,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +            queue.busy = false;
 +            queue.message.clear();
 +        }
-+        let host = engine::Title { b, h, expected };
++        let host = engine::Title { b, h, expected, id };
 +        // An external reset can hand control back without a menu request.
 +        // Never leave our original parked if it is now the active character.
 +        if matches!(self.step, Step::Idle)
@@ -4618,6 +5218,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +            self.advance(&host, generation, now)
 +        };
 +        if let Some(message) = &result {
++            eprintln!("Bunny Model Changer: {message}");
 +            let mut queue = inbox();
 +            queue.busy = !matches!(self.step, Step::Idle);
 +            queue.message.clone_from(message);
@@ -4628,7 +5229,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,205 @@
 +//! The model browser owns only selection state. It never handles native IDs.
 +use super::*;
 +use cheats::script::models::{self, Action as Pick, catalog::GROUPS};
@@ -4695,7 +5296,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +    let mut rows = vec![title_row()];
 +    let line = |text: String| row(Band::Plain, vec![span(1, text, Tone::Text)]);
 +    if let Some(action) = b.confirm {
-+        rows.push(line("Model Changer".into()));
++        rows.push(line("Model Changer 0.1.3".into()));
 +        rows.push(rule());
 +        rows.push(line(match action {
 +            Pick::Change((name, _)) => format!("Switch to {name}?"),
@@ -4801,6 +5402,27 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +        act_on_cheats(&mut s, BACK);
 +        act_on_cheats(&mut s, BACK);
 +        assert!(s.menu.models.is_none());
++    }
++    #[test]
++    fn another_confirmation_after_donnie_uses_the_new_selection() {
++        let mut s = state_for_test();
++        let (group, index) = GROUPS
++            .iter()
++            .enumerate()
++            .find_map(|(g, (_, list))| list.iter().position(|m| m.0 == "cs_donnie").map(|i| (g, i)))
++            .unwrap();
++        s.menu.models = Some(Browser {
++            group,
++            index: Some(index),
++            confirm: None,
++        });
++        act_on_cheats(&mut s, CONFIRM);
++        assert!(text(&s).contains("Switch to cs_donnie?"));
++        act_on_cheats(&mut s, BACK);
++        act_on_cheats(&mut s, DOWN);
++        act_on_cheats(&mut s, CONFIRM);
++        assert!(text(&s).contains("Switch to cs_dook?"));
++        assert!(!text(&s).contains("cs_donnie"));
 +    }
 +    #[test]
 +    fn all_entries_reachable_and_paging_is_bounded() {

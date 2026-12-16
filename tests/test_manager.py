@@ -44,19 +44,23 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(preset.read_bytes(),b'version=1\ngod_mode=1\n')
         m.restore(self.install);self.assertEqual(self.target.read_bytes(),b'\x7fELForiginal')
     def test_upgrade_011_keeps_original_and_preset(self):
-        self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release 0.1.1')
+        self.check_upgrade('0.1.1')
+    def test_upgrade_012_keeps_original_and_preset(self):
+        self.check_upgrade('0.1.2')
+    def check_upgrade(self, previous):
+        self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release '+previous.encode())
         m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
         state=self.target.with_name('bunny-native-install-'+m.VERSION+'.json')
         record=json.loads(state.read_text())
-        record['project_version']='0.1.1'
+        record['project_version']=previous
         state.write_text(json.dumps(record))
         prefs=Path.home()/'.local/state/nativ64-launcher/bunny-trainer-settings.ini'
         prefs.parent.mkdir(parents=True)
         prefs.write_text('version=1\ngod_mode=1\n')
-        self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release 0.1.2')
+        self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release '+m.PROJECT_VERSION.encode())
         m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
         self.assertEqual(self.target.read_bytes(),self.built.read_bytes())
-        self.assertEqual(json.loads(state.read_text())['project_version'],'0.1.2')
+        self.assertEqual(json.loads(state.read_text())['project_version'],m.PROJECT_VERSION)
         self.assertEqual(prefs.read_text(),'version=1\ngod_mode=1\n')
         m.restore(self.install)
         self.assertEqual(self.target.read_bytes(),b'\x7fELForiginal')

@@ -7,7 +7,7 @@ import manager_backend as backend
 
 class Window(W.QWidget):
     def __init__(self):
-        super().__init__();self.setWindowTitle("Bunny's Native Trainer Manager — 0.1.2")
+        super().__init__();self.setWindowTitle("Bunny's Native Trainer Manager — 0.1.3")
         self.resize(820,680); self.proc=None;self.logfile=None
         self.prefs=backend.data_dir()/'manager.json'
         try: prefs=json.loads(self.prefs.read_text())

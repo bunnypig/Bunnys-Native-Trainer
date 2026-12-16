@@ -1,9 +1,9 @@
-Bunny's Native Trainer 0.1.2
+Bunny's Native Trainer 0.1.3
 Linux x86-64, Python 3.12, PySide6 6.12, Rust 1.100.1
 
 Trainer checks
 
-  PASS  All 11 Python backend tests, including simulated upgrade and restore.
+  PASS  All 12 Python backend tests, including a simulated 0.1.2 upgrade and restore.
   PASS  All 1,312 source files match the supplied SHA-256 manifest.
   PASS  The patch applies to nativ64 1.7.1 with zero fuzz.
   PASS  The bundled archive is byte-identical to the upstream v1.7.1 download.
@@ -16,17 +16,21 @@ Trainer checks
   PASS  The Rust menu test saves and resets ten switches in a fixture and
         verifies that the teleport file stays unchanged.
 
-  PASS  14 model unit tests and one menu integration test. These cover
+  PASS  25 model unit tests and one menu integration test. These cover
         catalog integrity, navigation, confirmation, inactive bindings,
         task completion, rejected changes, timeouts, resets, repeated
         model changes and restoring the original in a simulated session.
+        Regression cases cover selecting another entry after cs_donnie,
+        finding a live inner frame, validating the program getter, alternating
+        scripts, delayed records, changing task tables, script ownership,
+        and separate timeouts for discovery, streaming and token checks.
         The checks use fixtures and do not call live model handlers.
 
 Broader nativ64-title suite
 
                   Passed     Failed    Ignored
   Upstream 1.7.1     218         49         14
-  With trainer       237         49         14
+  With trainer       248         49         14
 
 The same 49 tests failed in both runs. The test host returned ENOSYS for
 process_vm_readv and process_vm_writev on its own process. Several upstream
