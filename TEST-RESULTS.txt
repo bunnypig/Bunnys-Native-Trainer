@@ -1,0 +1,6 @@
+Bunny's Native Trainer 0.1.1 — local checks
+PASS: nine Python backend tests including upgrade from 0.1.0, backup, restore, settings, source verification and patch application.
+PASS: strict patch dry-run against original nativ64 1.7.1 source.
+PASS: C++20 controller state helper compiled with -Wall -Wextra -Werror and passed its assertions.
+PASS: Python syntax compilation; start.sh shell syntax.
+NOT TESTED: full Rust/C++ Vulkan runner compilation, Rust preset unit tests, actual in-game stamina, save/reset or remote download. These require verification on the target system.

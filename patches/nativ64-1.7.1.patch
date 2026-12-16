@@ -1,0 +1,834 @@
+diff -ruN orig/nativ64/crates/nativ64/src/gameinput/host.rs mod/nativ64/crates/nativ64/src/gameinput/host.rs
+--- orig/nativ64/crates/nativ64/src/gameinput/host.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64/src/gameinput/host.rs	2026-12-16 15:16:49.318386242 +0000
+@@ -720,6 +720,10 @@
+     }
+ }
+ static PUBLISHED: LazyLock<Arc<Mutex<Published>>> = LazyLock::new(Default::default);
++
++pub(super) fn bunny_pad_snapshot() -> PadState {
++    PUBLISHED.lock().unwrap_or_else(|e| e.into_inner()).pad
++}
+ pub(super) struct Cursor {
+     published: Arc<Mutex<Published>>,
+     seen: u64,
+diff -ruN orig/nativ64/crates/nativ64/src/gameinput.rs mod/nativ64/crates/nativ64/src/gameinput.rs
+--- orig/nativ64/crates/nativ64/src/gameinput.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64/src/gameinput.rs	2026-12-16 15:16:49.319546387 +0000
+@@ -198,6 +198,14 @@
+     INPUT_HELD.set(held).is_ok()
+ }
+ 
++/// Physical gamepad only, before masking. Read on the window thread by the trainer.
++pub fn bunny_pad_snapshot() -> (u32, bool) {
++    let p = host::bunny_pad_snapshot();
++    let neutral = p.buttons == 0 && [p.left_trigger, p.right_trigger, p.left_x, p.left_y,
++        p.right_x, p.right_y].into_iter().all(|v| v.abs() < 0.18);
++    (p.buttons, neutral)
++}
++
+ fn input_held() -> bool {
+     INPUT_HELD.get().is_some_and(|f| f())
+ }
+diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs
+--- orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs	2026-12-16 15:17:24.025963913 +0000
+@@ -637,7 +637,7 @@
+         if !nativ64_title::glue::start_vkx_menu(nativ64_vkx::window::menu_text)
+             || !nativ64_vkx::window::set_menu_key(nativ64_title::glue::vkx_menu_key)
+             || !nativ64_vkx::window::set_menu_page(
+-                "Cheats",
++                "Bunny Trainer",
+                 nativ64_title::glue::vkx_cheats_open,
+                 nativ64_title::glue::vkx_cheats_key,
+             )
+@@ -646,7 +646,13 @@
+             nativ64_vkx::device::stop();
+             return ExitCode::from(2);
+         }
+-        eprintln!("vkx: single-player cheats on the F10 settings menu's Cheats page");
++        if !nativ64::gameinput::set_input_held(nativ64_vkx::window::bunny_menu_held) {
++            eprintln!("BUNNY NATIVE TRAINER: input capture unavailable; refusing startup");
++            nativ64_vkx::device::stop();
++            return ExitCode::from(2);
++        }
++        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
++        eprintln!("BUNNY NATIVE TRAINER release 0.1.1");
+     }
+     nativ64::windowing::set_backend(nativ64_vkx::window::backend());
+     match img.run_main() {
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	1970-01-01 00:00:00.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	2026-12-16 15:21:59.592676747 +0000
+@@ -0,0 +1,236 @@
++//! Bunny's Native Trainer 0.1.1. GPL-3.0-or-later.
++//! Handler IDs and RVAs from VISE's MIT-licensed 1.0.2.1 native map. The parent
++//! install is gated by the full reviewed executable SHA-256. Also check each
++//! handler's embedded ID in its own bounded code region before exposing a row.
++use super::{Bindings, Cells, Context, Handler, Hooked, Native as Bound, Player, Refusal, world};
++use std::collections::VecDeque;
++use std::sync::{Mutex, OnceLock};
++use std::sync::atomic::{AtomicU32, Ordering};
++
++#[derive(Clone, Copy)]
++#[repr(usize)]
++enum N { ClearWanted, SetWanted, MaxWanted, GetMax, IgnorePolice, Alpha, ResetAlpha, AmmoAll, AmmoClip, RestoreStamina, MoveRate, PauseClock, ClockPaused, TimeScale, ForwardSpeed, Lights, Doors, Engine, Ragdoll, RagdollImpact, Refill, GetPedFlag, SetPedFlag, StaminaDepletion, StaminaRecharge }
++struct Entry { rva: usize, hash: u64, argc: usize, len: usize }
++const ENTRIES: &[Entry] = &[
++    Entry { rva: 0x03E83400, hash: 0x6D738559B1B46693, argc: 2, len: 112 }, // PLAYER::CLEAR_PLAYER_WANTED_LEVEL
++    Entry { rva: 0x03E91DB0, hash: 0x88C97E5E37D82C5F, argc: 3, len: 128 }, // PLAYER::SET_PLAYER_WANTED_LEVEL
++    Entry { rva: 0x03E90B70, hash: 0x11DC91E6D75B42D3, argc: 1, len: 80 }, // PLAYER::SET_MAX_WANTED_LEVEL
++    Entry { rva: 0x03E86760, hash: 0x1D4867B52FB3052E, argc: 0, len: 80 }, // PLAYER::GET_MAX_WANTED_LEVEL
++    Entry { rva: 0x03E90FF0, hash: 0x3CDC5451252F7504, argc: 3, len: 128 }, // PLAYER::SET_POLICE_IGNORE_PLAYER
++    Entry { rva: 0x03C12E30, hash: 0xE2618458F20896D4, argc: 4, len: 96 }, // ENTITY::SET_ENTITY_ALPHA
++    Entry { rva: 0x03C11D20, hash: 0xB88626548BB4610B, argc: 2, len: 96 }, // ENTITY::RESET_ENTITY_ALPHA
++    Entry { rva: 0x04A90BD0, hash: 0xB97496400434A90C, argc: 3, len: 96 }, // WEAPON::_SET_PED_INFINITE_AMMO_ALL
++    Entry { rva: 0x04A90C30, hash: 0x494358BE0455E1F9, argc: 3, len: 96 }, // WEAPON::_SET_PED_INFINITE_AMMO_CLIP
++    Entry { rva: 0x04BD54C0, hash: 0x76405DE098A97F2F, argc: 3, len: 144 }, // PED::_RESTORE_PED_STAMINA
++    Entry { rva: 0x04BD6370, hash: 0x5AF5C62EF7A407F0, argc: 3, len: 144 }, // PED::SET_PED_MOVE_RATE_OVERRIDE
++    Entry { rva: 0x03CD53C0, hash: 0x6D40C881B2E5A6F3, argc: 1, len: 80 }, // CLOCK::PAUSE_CLOCK
++    Entry { rva: 0x03CD3E10, hash: 0xE140157F368C1995, argc: 0, len: 80 }, // CLOCK::_IS_CLOCK_PAUSED
++    Entry { rva: 0x03E91720, hash: 0xAF7AB7A9697D509F, argc: 1, len: 80 }, // MISC::SET_TIME_SCALE
++    Entry { rva: 0x04A933C0, hash: 0x60ED09180606D50B, argc: 4, len: 96 }, // VEHICLE::SET_VEHICLE_FORWARD_SPEED
++    Entry { rva: 0x04A93C10, hash: 0x6AD351829D60F5F1, argc: 3, len: 96 }, // VEHICLE::SET_VEHICLE_LIGHTS
++    Entry { rva: 0x04A93040, hash: 0xA4EE0DA55B00329B, argc: 3, len: 96 }, // VEHICLE::SET_VEHICLE_DOORS_SHUT
++    Entry { rva: 0x04A93160, hash: 0x3465D18749B305EB, argc: 5, len: 112 }, // VEHICLE::SET_VEHICLE_ENGINE_ON
++    Entry { rva: 0x04BD83B0, hash: 0xA95AB1D54ED7C88F, argc: 3, len: 128 }, // PED::SET_PED_CAN_RAGDOLL
++    Entry { rva: 0x04BD8330, hash: 0x16F545DA2066C11A, argc: 3, len: 128 }, // PED::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT
++    Entry { rva: 0x04A8CA20, hash: 0x543FAA0BF5D54848, argc: 2, len: 128 }, // WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON
++    Entry { rva: 0x04BCC150, hash: 0x376D4AEC811ACEE7, argc: 3, len: 96 }, // PED::GET_PED_CONFIG_FLAG
++    Entry { rva: 0x04BD8670, hash: 0x40BE3B9CE6EC01B3, argc: 4, len: 96 }, // PED::SET_PED_CONFIG_FLAG
++    Entry { rva: 0x04BDB850, hash: 0x7A276DB410A5C2DD, argc: 3, len: 96 }, // PED::_SET_STAMINA_DEPLETION_MULTIPLIER
++    Entry { rva: 0x04BDB8B0, hash: 0xC5754B5BCBA36066, argc: 3, len: 96 }, // PED::_SET_STAMINA_RECHARGE_MULTIPLIER
++];
++struct Map { base: usize, mask: u32 }
++static MAP: OnceLock<Map> = OnceLock::new();
++static WANTED: AtomicU32 = AtomicU32::new(0);
++static QUEUE: Mutex<VecDeque<(u64, usize)>> = Mutex::new(VecDeque::new());
++use N::*;
++
++pub(crate) struct Row { pub label: &'static str, pub about: &'static str, pub toggle: bool, natives: &'static [N], vehicle: bool }
++const fn row(label: &'static str, about: &'static str, toggle: bool, natives: &'static [N], vehicle: bool) -> Row {
++    Row { label, about, toggle, natives, vehicle }
++}
++pub(crate) const ROWS: &[Row] = &[
++    row("Clear wanted level", "Clears all wanted stars at the next verified script tick.", false, &[ClearWanted], false),
++    row("Never wanted", "Holds the wanted limit at zero. Restores the sampled cap when disabled.", true, &[ClearWanted, MaxWanted, GetMax, IgnorePolice], false),
++    row("Invisibility", "Hides the current player using entity alpha. Off resets alpha.", true, &[Alpha, ResetAlpha], false),
++    row("Infinite ammunition", "Enables infinite ammo and clip for the current player.", true, &[AmmoAll, AmmoClip], false),
++    row("Unlimited stamina", "Prevents stamina depletion and keeps stamina full. Off restores normal rates.", true, &[GetPedFlag, SetPedFlag, RestoreStamina, StaminaDepletion, StaminaRecharge], false),
++    row("Fast running", "Sets the player move-rate multiplier to 1.15, or 1.0 when off.", true, &[MoveRate], false),
++    row("No ragdoll", "Disables ragdoll and player-impact ragdoll; off re-enables them.", true, &[Ragdoll, RagdollImpact], false),
++    row("Freeze clock", "Holds the game clock; restores the previous pause state on disable.", true, &[PauseClock, ClockPaused], false),
++    row("Slow motion", "Sets time scale to 0.3; off resets it to 1.0.", true, &[TimeScale], false),
++    row("Wanted level 1", "Sets one wanted star. Disabled while Never wanted is active.", false, &[SetWanted], false),
++    row("Wanted level 3", "Sets three wanted stars. Disabled while Never wanted is active.", false, &[SetWanted], false),
++    row("Wanted level 6", "Requests six wanted stars, subject to the title's limit.", false, &[SetWanted], false),
++    row("Vehicle speed boost", "Sets the occupied vehicle's forward speed to 45. Use in an open area.", false, &[ForwardSpeed], true),
++    row("Clean vehicle", "Removes dirt from the occupied vehicle.", false, &[], true),
++    row("Headlights on", "Forces the occupied vehicle's lights on.", false, &[Lights], true),
++    row("Headlights off", "Forces the occupied vehicle's lights off.", false, &[Lights], true),
++    row("Close vehicle doors", "Closes doors on the occupied vehicle.", false, &[Doors], true),
++    row("Engine on", "Starts the occupied vehicle's engine.", false, &[Engine], true),
++    row("Engine off", "Stops the occupied vehicle's engine.", false, &[Engine], true),
++    row("Refill current ammo", "Refills ammunition for the equipped weapon.", false, &[Refill], false),
++];
++impl Map {
++    fn has(&self, n: N) -> bool { self.mask & (1 << n as usize) != 0 }
++    fn call(&self, n: N, args: &[u64]) -> Option<[u64;4]> {
++        let e = &ENTRIES[n as usize];
++        if !self.has(n) || args.len() != e.argc { return None; }
++        let mut a = Cells([0u64;9]); a.0[..args.len()].copy_from_slice(args);
++        let mut r = Cells([0u64;4]);
++        let mut ctx = Context { args: a.0.as_mut_ptr(), ret: r.0.as_mut_ptr(), argc: args.len() as i32, retc: 4 };
++        // SAFETY: parent has verified the full source digest, ID check at bind,
++        // and only the elected script tick calls this private typed interface.
++        unsafe { std::mem::transmute::<usize,Handler>(self.base + e.rva)(&mut ctx) };
++        Some(r.0)
++    }
++}
++pub(super) fn bind(base: usize) {
++    let mut mask = 0u32;
++    for (i,e) in ENTRIES.iter().enumerate() {
++        let mut needle = [0u8;10]; needle[..2].copy_from_slice(&[0x48,0xb9]); needle[2..].copy_from_slice(&e.hash.to_le_bytes());
++        let matches = e.len >= 10 && (0..=e.len.saturating_sub(10)).any(|o| unsafe { super::holds(base, e.rva+o, &needle) });
++        if matches { mask |= 1 << i; }
++    }
++    eprintln!("BUNNY NATIVE TRAINER: {} of {} extra handler IDs verified", mask.count_ones(), ENTRIES.len());
++    let _ = MAP.set(Map {base,mask});
++}
++pub(crate) fn ready() -> bool { MAP.get().is_some() && super::BINDINGS.get().is_some() }
++pub(crate) fn available(id: usize) -> bool {
++    let Some(row) = ROWS.get(id) else { return false };
++    let Some(map) = MAP.get() else { return false };
++    let Some(b) = super::BINDINGS.get() else { return false };
++    row.natives.iter().all(|n| map.has(*n)) && b.has(Bound::Exists)
++        && (!row.vehicle || b.has(Bound::Vehicle)) && (id != 13 || b.has(Bound::Dirt))
++}
++// Only continuous toggles (rows 1–8) are eligible for persistence.
++const TOGGLE_MASK: u32 = 0x1fe;
++pub(crate) fn toggle_mask() -> u32 { WANTED.load(Ordering::Acquire) & TOGGLE_MASK }
++pub(crate) fn set_toggle_mask(mask: u32) { WANTED.store(mask & TOGGLE_MASK, Ordering::Release); }
++pub(crate) fn on(id: usize) -> bool { WANTED.load(Ordering::Acquire) & (1 << id) != 0 }
++pub(crate) fn request(id: usize) -> Result<String, Refusal> {
++    if !available(id) { return Err(Refusal::Unavailable); }
++    let generation = world().ready()?;
++    let r = &ROWS[id];
++    if r.toggle {
++        let next = WANTED.fetch_xor(1 << id, Ordering::AcqRel) & (1 << id) == 0;
++        return Ok(format!("{}: {} (at next script tick)", r.label, if next {"on"} else {"off"}));
++    }
++    if (9..=11).contains(&id) && on(1) { return Ok("Turn Never wanted off first.".into()); }
++    let mut q = QUEUE.lock().unwrap_or_else(|e|e.into_inner());
++    if q.len() >= 16 { return Err(Refusal::Busy); }
++    q.push_back((generation,id));
++    Ok(format!("{}: queued",r.label))
++}
++#[derive(Default)]
++pub(super) struct Keeper {
++    applied: u32, ticks: u32, generation: Option<u64>, cap: Option<u64>, paused: Option<u64>,
++    // Only valid in the current world generation. Preserve the prior flag.
++    stamina: Option<([u64; 2], u64)>,
++}
++fn f(v:f32)->u64 { u64::from(v.to_bits()) }
++impl Keeper {
++    pub(super) fn tick(&mut self, generation: u64, b: &Bindings, h: &Hooked, expected: Player) -> Option<String> {
++        let map = MAP.get()?;
++        if WANTED.load(Ordering::Acquire) == 0 && self.applied == 0 && self.stamina.is_none() && QUEUE.lock().unwrap_or_else(|e|e.into_inner()).is_empty() { return None; }
++        let current = || h.player() == Some(expected);
++        if !current() { return None; }
++        let p = b.ped()?; let [a,z] = p.0;
++        if !current() || !b.has(Bound::Exists) || b.call(Bound::Exists,&p.0)[0] == 0 { return None; }
++        let call = |n,args:&[u64]| if current() { map.call(n,args) } else {None};
++        // Don't keep stale entity handles across a world change. Global toggle
++        // restoration state is retained; entity toggles follow the new player.
++        if self.generation != Some(generation) { self.applied &= (1<<1)|(1<<7)|(1<<8); self.stamina=None; self.generation=Some(generation); }
++        self.ticks=self.ticks.wrapping_add(1);
++        let desired = WANTED.load(Ordering::Acquire);
++        // The original VISE 1.0.2.1 trainer uses config flag 540, full
++        // fraction, zero depletion and enhanced recharge. Run on every
++        // elected script tick, not the six-tick cadence for other toggles.
++        if available(4) {
++            let want = desired & (1 << 4) != 0;
++            if let Some((old, previous_flag)) = self.stamina {
++                if !want || old != p.0 {
++                    if !current() { return None; }
++                    if b.call(Bound::Exists, &old)[0] == 0 {
++                        self.stamina = None;
++                    } else {
++                        let [x,y] = old;
++                        let ok = call(SetPedFlag, &[x,y,540,previous_flag]).is_some()
++                            && call(StaminaDepletion, &[x,y,f(1.0)]).is_some()
++                            && call(StaminaRecharge, &[x,y,f(1.0)]).is_some();
++                        if ok { self.stamina = None; }
++                    }
++                }
++            }
++            if want {
++                if self.stamina.is_none() {
++                    if let Some(r) = call(GetPedFlag, &[a,z,540]) {
++                        self.stamina = Some((p.0, u64::from(r[0] != 0)));
++                    }
++                }
++                if self.stamina.is_some_and(|(ped,_)| ped == p.0) {
++                    let _ = call(SetPedFlag, &[a,z,540,1]);
++                    let _ = call(RestoreStamina, &[a,z,f(1.0)]);
++                    let _ = call(StaminaDepletion, &[a,z,f(0.0)]);
++                    let _ = call(StaminaRecharge, &[a,z,f(10.0)]);
++                }
++            }
++        }
++        for id in 1..=8 {
++            if id == 4 || !available(id) { continue; }
++            let bit=1<<id; let was=self.applied&bit!=0; let want=desired&bit!=0;
++            if !want && !was {continue;}
++            if want && was && self.ticks % 6 != 0 {continue;}
++            let flag=u64::from(want);
++            let done = match id {
++                1 => {
++                    if want {
++                        if self.cap.is_none() { self.cap=call(GetMax,&[]).map(|r|r[0] as u32 as u64).filter(|n|*n<=6); }
++                        if self.cap.is_none() { WANTED.fetch_and(!bit,Ordering::AcqRel); continue; }
++                        call(MaxWanted,&[0]).is_some() && call(IgnorePolice,&[a,z,1]).is_some() && call(ClearWanted,&[a,z]).is_some()
++                    } else {
++                        let cap=self.cap.unwrap_or(6);
++                        let ok=call(MaxWanted,&[cap]).is_some() && call(IgnorePolice,&[a,z,0]).is_some();
++                        if ok {self.cap=None;} ok
++                    }
++                }
++                2 => if want { call(Alpha,&[a,z,0,0]).is_some() } else { call(ResetAlpha,&[a,z]).is_some() },
++                3 => call(AmmoAll,&[a,z,flag]).is_some() && call(AmmoClip,&[a,z,flag]).is_some(),
++                5 => call(MoveRate,&[a,z,f(if want {1.15} else {1.0})]).is_some(),
++                6 => call(Ragdoll,&[a,z,1-flag]).is_some() && call(RagdollImpact,&[a,z,1-flag]).is_some(),
++                7 => {
++                    if want && self.paused.is_none() {self.paused=call(ClockPaused,&[]).map(|r|u64::from(r[0]!=0));}
++                    if want && self.paused.is_none() {continue;}
++                    let ok=call(PauseClock,&[if want {1} else {self.paused.unwrap_or(0)}]).is_some();
++                    if ok && !want {self.paused=None;} ok
++                }
++                8 => call(TimeScale,&[f(if want {0.3} else {1.0})]).is_some(),
++                _ => false,
++            };
++            if done { if want {self.applied|=bit;} else {self.applied&=!bit;} }
++        }
++        let next = { let mut q=QUEUE.lock().unwrap_or_else(|e|e.into_inner()); while q.front().is_some_and(|(g,_)|*g!=generation) {q.pop_front();} q.pop_front() };
++        let (_,id)=next?;
++        if !available(id) || !current() {return Some("Request cancelled: title changed.".into());}
++        if (9..=11).contains(&id) && on(1) {return Some("Turn Never wanted off first.".into());}
++        let ok=match id {
++            0 => call(ClearWanted,&[a,z]).is_some(),
++            9..=11 => call(SetWanted,&[a,z,[1,3,6][id-9]]).is_some(),
++            19 => call(Refill,&[a,z]).is_some_and(|r|r[0]!=0),
++            12..=18 => {
++                let Some(v)=b.vehicle(p) else {return Some("Get in a vehicle first.".into())};
++                if !current() || b.call(Bound::Exists,&v.0)[0]==0 {return Some("Vehicle changed.".into());}
++                let [x,y]=v.0;
++                match id {
++                    12 => call(ForwardSpeed,&[x,y,f(45.),0]).is_some(),
++                    13 => { if current() {b.call(Bound::Dirt,&[x,y,0]);true} else {false} },
++                    14|15 => call(Lights,&[x,y,if id==14 {2} else {1}]).is_some(),
++                    16 => call(Doors,&[x,y,0]).is_some(),
++                    17|18 => call(Engine,&[x,y,u64::from(id==17),1,0]).is_some(),
++                    _ => false,
++                }
++            }
++            _ => false,
++        };
++        Some(format!("{}: {}",ROWS[id].label,if ok {"called"} else {"not completed"}))
++    }
++}
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/cheats/script.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script.rs	2026-12-16 15:16:49.320886816 +0000
+@@ -2,6 +2,7 @@
+ //! here installs title TLS or retains a script pointer across calls.
+ mod moves;
+ pub(crate) mod god;
++pub(crate) mod bunny;
+ pub(crate) mod weather;
+ use super::*;
+ use crate::tables::cheats::script::{DISPLACED, HANDLERS, Native};
+@@ -115,6 +116,7 @@
+     if ![Native::Ped, Native::Frame, Native::Thread].into_iter().all(|n| bindings.has(n)) { return; }
+     bind_weather(base);
+     god::bind(base, |r, bytes| unsafe { holds(base, r, bytes) });
++    bunny::bind(base);
+     let addr = base + HANDLERS[Native::Ped as usize].entry;
+     match unsafe { crate::loader::detour(addr, DISPLACED, &[], hook as *const () as usize, &ORIGINAL) } {
+         Ok(()) => { let _ = BINDINGS.set(bindings); }
+@@ -226,7 +228,7 @@
+ pub(super) const fn queue() -> Queue { VecDeque::new() }
+ 
+ #[derive(Default)]
+-struct Script { generation: Option<u64>, election: Election, moves: moves::Moves, god: god::Keeper }
++struct Script { generation: Option<u64>, election: Election, moves: moves::Moves, god: god::Keeper, bunny: bunny::Keeper }
+ 
+ /// The start weather's progress in one session (a load), not one player: a new player of the
+ /// same session (a death, a switch) keeps whatever weather the game or the player set.
+@@ -259,7 +261,8 @@
+     fn tick(&mut self, bindings: &Bindings, h: &Hooked) -> Option<Publication> {
+         let (generation, expected) = { let w = world(); (w.generation, w.player?) };
+         if self.generation != Some(generation) {
+-            *self = Self { generation: Some(generation), ..Self::default() };
++            let bunny = std::mem::take(&mut self.bunny);
++            *self = Self { generation: Some(generation), bunny, ..Self::default() };
+         }
+         let frame = bindings.call(Native::Frame, &[])[0] as u32;
+         let id = bindings.call(Native::Thread, &[])[0] as i32;
+@@ -281,6 +284,9 @@
+             let (on, car) = (god::GOD.load(Ordering::Acquire), god::VEHICLE_GOD.load(Ordering::Acquire));
+             self.god.tick(&god::Title { base, bindings }, on, car);
+         }
++        if let Some(message) = self.bunny.tick(generation, bindings, h, expected) {
++            return Some(Publication::Done(generation, Outcome::Note(message)));
++        }
+         let pick = if self.moves.active() { None } else {
+             let (epoch, pick) = world().script.pop_front()?;
+             if epoch != generation { return None; }
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/bookmarks.rs mod/nativ64/crates/nativ64-title/src/hle/settings/menu/bookmarks.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/settings/menu/bookmarks.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/settings/menu/bookmarks.rs	2026-12-16 15:17:24.023110420 +0000
+@@ -120,7 +120,7 @@
+ pub(super) fn bookmarks_panel(s: &State, at: usize) -> Panel {
+     let mut rows = vec![
+         title_row(),
+-        row(Band::Plain, vec![span(1, "Bookmarks", Tone::Heading)]),
++        row(Band::Plain, vec![span(1, "Teleport", Tone::Heading)]),
+     ];
+     let last = s
+         .last_position
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64/crates/nativ64-title/src/hle/settings/menu.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/settings/menu.rs	2026-12-16 15:21:22.828322007 +0000
+@@ -10,9 +10,10 @@
+ use bookmarks::{act_on_bookmarks, bookmarks_panel, load_book};
+ 
+ use crate::hle::cheats;
++use crate::hle::cheats::script::bunny;
+ use crate::tables::cheats::{Action, ClockPick};
+ 
+-use super::{State, state};
++use super::{State, state, trainer_prefs};
+ 
+ /// The menu's actions, as bits of what is held.
+ pub const UP: u32 = 1;
+@@ -191,6 +192,19 @@
+ /// The god mode rows, after the weather's (`cheats::script::god`).
+ const GOD_ROW: usize = usize::MAX - 1;
+ const VEHICLE_GOD_ROW: usize = usize::MAX - 2;
++const BUNNY_ROW: usize = usize::MAX - 128;
++const SAVE_TRAINER_ROW: usize = usize::MAX - 3;
++const RESET_TRAINER_ROW: usize = usize::MAX - 4;
++fn trainer_control(id: usize) -> Option<(&'static str, &'static str)> {
++    match id {
++        SAVE_TRAINER_ROW => Some(("Save Trainer Settings", "Save all on/off trainer switches, including both god modes, for the next game launch.")),
++        RESET_TRAINER_ROW => Some(("Restore Defaults", "Switch off all trainer toggles and save these defaults. Saved teleport locations are kept.")),
++        _ => None,
++    }
++}
++fn bunny_row(id: usize) -> Option<usize> {
++    id.checked_sub(BUNNY_ROW).filter(|&i| i < bunny::ROWS.len())
++}
+ 
+ const GOD_ABOUT: &str = "Keeps you from taking damage, again after a death or a character switch.";
+ const VEHICLE_GOD_ABOUT: &str = "Keeps the vehicle you are using from taking damage. A vehicle you leave for another gets its damage back.";
+@@ -216,6 +230,10 @@
+     let (god, vehicle_god) = cheats::script::god_available();
+     if god { rows.push(GOD_ROW); }
+     if vehicle_god { rows.push(VEHICLE_GOD_ROW); }
++    if bunny::ready() {
++        rows.extend((0..bunny::ROWS.len()).map(|i| BUNNY_ROW + i));
++        rows.extend([SAVE_TRAINER_ROW, RESET_TRAINER_ROW]);
++    }
+     rows
+ }
+ 
+@@ -282,6 +300,18 @@
+         s.menu.note = Some(format!("{label} {}.", on_off(switch)));
+         return;
+     }
++    if act & CONFIRM != 0 && trainer_control(id).is_some() {
++        s.menu.note = Some(if id == SAVE_TRAINER_ROW {
++            trainer_prefs::save(&s.path)
++        } else {
++            trainer_prefs::reset(&s.path)
++        });
++        return;
++    }
++    if let Some(i) = bunny_row(id) && act & CONFIRM != 0 {
++        s.menu.note = Some(bunny::request(i).unwrap_or_else(|why| why.text().into()));
++        return;
++    }
+     if act & (LEFT | RIGHT | PREV_PAGE | NEXT_PAGE) != 0 {
+         return; // One page: vkx's menu owns the tabs. The clock editor above still uses the arrows.
+     }
+@@ -366,6 +396,11 @@
+             ("Weather", format!("< {} >", weather_draft(s).label()), Tone::Value)
+         } else if let Some((label, switch, _)) = god_switch(row_id) {
+             (label, on_off(switch).to_owned(), Tone::Value)
++        } else if let Some((label, _)) = trainer_control(row_id) {
++            (label, "A / Enter".to_owned(), Tone::Value)
++        } else if let Some(i) = bunny_row(row_id) {
++            let r = &bunny::ROWS[i];
++            (r.label, (if !bunny::available(i) { "not available" } else if r.toggle { if bunny::on(i) {"on"} else {"off"} } else {"run once"}).to_owned(), Tone::Value)
+         } else {
+             let (value, tone) = cheat_state(row_id);
+             (items[row_id].label, value.to_owned(), tone)
+@@ -382,6 +417,8 @@
+     const WEATHER_ABOUT: &str = "Holds the chosen weather until you pick Live, which hands it back to the game's own forecast.";
+     let about = if id == WEATHER_ROW { WEATHER_ABOUT }
+         else if let Some((_, _, about)) = god_switch(id) { about }
++        else if let Some((_, about)) = trainer_control(id) { about }
++        else if let Some(i) = bunny_row(id) { bunny::ROWS[i].about }
+         else { items[id].about };
+     let mut about = wrap(about, (COLUMNS - 2) as usize);
+     about.resize(ABOUT_ROWS, String::new());
+@@ -391,7 +428,13 @@
+     let detail = if id == WEATHER_ROW {
+         "Left/Right choose, Enter sets it at the game's next update. Missions can still change it.".to_owned()
+     } else if god_switch(id).is_some() {
+-        "Enter switches it on or off. It stays as set until the game closes. Single player only.".to_owned()
++        "Enter switches it on or off. Use Save Trainer Settings to keep it. Single player only.".to_owned()
++    } else if trainer_control(id).is_some() {
++        "Only ongoing toggles are saved/reset. One-time actions and teleport locations are not changed.".into()
++    } else if let Some(i) = bunny_row(id) {
++        if !bunny::available(i) { "Extra handler did not pass the build check.".into() }
++        else if bunny::ROWS[i].toggle { "A / Enter toggles. Off restores default or sampled state. Single player only.".into() }
++        else { "A / Enter queues the action. Single player only.".into() }
+     } else { match (cheats::available(id), s.menu.clock.as_ref().map(|d| d.phase), items[id].action) {
+         (Err(why), _, _) => why.text().to_owned(),
+         (_, Some(ClockPhase::Waiting), _) => "Waiting for the title clock...".into(),
+@@ -413,7 +456,7 @@
+     let hints = if s.menu.clock.is_some() {
+         "Left/Right hour  Up/Down minute  Enter set  Esc cancel"
+     } else {
+-        "Up/Down move  Enter select  Esc close"
++        "D-pad / arrows move   A / Enter select   B / Esc close"
+     };
+     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+     Panel { columns: COLUMNS, rows }
+@@ -531,7 +574,7 @@
+ fn show(s: &State) {
+     let output = panel(s);
+     let Some(send) = s.menu.send else { return };
+-    let mut lines = String::from("Single-player cheats");
++    let mut lines = String::from("Bunny Native Trainer - single player");
+     for row in output.rows.iter().skip(1) {
+         lines.push('\n');
+         if row.band == Band::Selected { lines.push('>'); }
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs mod/nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs	1970-01-01 00:00:00.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs	2026-12-16 15:21:21.595997146 +0000
+@@ -0,0 +1,161 @@
++//! Bunny's Native Trainer — explicit, host-side toggle presets.
++//! No game handles, queued actions, bookmarks, or launcher options are stored.
++use crate::hle::cheats::script::{bunny, god};
++use std::fs::{self, File, OpenOptions};
++use std::io::{self, Read, Write};
++use std::os::unix::fs::OpenOptionsExt;
++use std::path::Path;
++use std::sync::atomic::{AtomicU64, Ordering};
++
++const FILE: &str = "bunny-trainer-settings.ini";
++const MAX_BYTES: u64 = 4096;
++// Stable file keys, independent of the menu's visual order.
++const KEYS: [&str; 10] = ["god_mode", "vehicle_god_mode", "never_wanted", "invisibility",
++    "infinite_ammunition", "unlimited_stamina", "fast_running", "no_ragdoll", "freeze_clock", "slow_motion"];
++static TEMP_ID: AtomicU64 = AtomicU64::new(0);
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++struct Preset(u16);
++impl Preset {
++    fn current() -> Self {
++        let flags = (u16::from(god::GOD.load(Ordering::Acquire)))
++            | (u16::from(god::VEHICLE_GOD.load(Ordering::Acquire)) << 1)
++            | ((bunny::toggle_mask() as u16) << 1);
++        Self(flags)
++    }
++    fn apply(self) {
++        // These are requests only. Native calls are made by the existing
++        // verified script-thread keepers, never by file loading or the UI.
++        god::GOD.store(self.0 & 1 != 0, Ordering::Release);
++        god::VEHICLE_GOD.store(self.0 & 2 != 0, Ordering::Release);
++        bunny::set_toggle_mask(u32::from(self.0 >> 1));
++    }
++    fn encode(self) -> String {
++        let mut text = String::from("version=1\n");
++        for (i,key) in KEYS.iter().enumerate() {
++            text.push_str(key);
++            text.push_str(if self.0 & (1 << i) != 0 { "=1\n" } else { "=0\n" });
++        }
++        text
++    }
++    fn decode(text: &str) -> io::Result<Self> {
++        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid trainer settings");
++        let mut lines = text.lines();
++        if lines.next() != Some("version=1") { return Err(invalid()); }
++        let mut seen = 0u16;
++        let mut flags = 0u16;
++        for line in lines {
++            let (key,value) = line.split_once('=').ok_or_else(invalid)?;
++            let i = KEYS.iter().position(|k| *k == key).ok_or_else(invalid)?;
++            let bit = 1u16 << i;
++            if seen & bit != 0 { return Err(invalid()); }
++            seen |= bit;
++            match value { "0" => {}, "1" => flags |= bit, _ => return Err(invalid()) }
++        }
++        if seen != (1u16 << KEYS.len()) - 1 { return Err(invalid()); }
++        Ok(Self(flags))
++    }
++}
++
++fn read(path: &Path) -> io::Result<Option<Preset>> {
++    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
++        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
++        other => other?,
++    };
++    if !file.metadata()?.is_file() { return Err(io::Error::other("not a regular trainer settings file")); }
++    let mut text = String::new();
++    if file.take(MAX_BYTES + 1).read_to_string(&mut text)? as u64 > MAX_BYTES {
++        return Err(io::Error::other("trainer settings file too large"));
++    }
++    Preset::decode(&text).map(Some)
++}
++
++fn write(path: &Path, preset: Preset) -> io::Result<()> {
++    let parent = path.parent().ok_or_else(|| io::Error::other("missing settings directory"))?;
++    fs::create_dir_all(parent)?;
++    match fs::symlink_metadata(path) {
++        Ok(m) if !m.is_file() => return Err(io::Error::other("not a regular trainer settings file")),
++        Ok(_) => {},
++        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
++        Err(e) => return Err(e),
++    }
++    let temporary = parent.join(format!(".bunny-trainer-{}-{}.tmp", std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));
++    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
++    let result = (|| {
++        file.write_all(preset.encode().as_bytes())?;
++        file.sync_all()?;
++        drop(file);
++        fs::rename(&temporary, path)?;
++        // The atomic rename already committed; directory sync is best effort.
++        let _ = File::open(parent).and_then(|d| d.sync_all());
++        Ok(())
++    })();
++    if result.is_err() { let _ = fs::remove_file(temporary); }
++    result
++}
++
++pub(super) fn load(settings: &Path) {
++    match read(&settings.with_file_name(FILE)) {
++        Ok(Some(preset)) => {
++            preset.apply();
++            eprintln!("BUNNY NATIVE TRAINER: saved toggle settings loaded");
++        }
++        Ok(None) => Preset::default().apply(),
++        Err(e) => {
++            Preset::default().apply();
++            eprintln!("BUNNY NATIVE TRAINER: settings ignored ({e}); all toggles off");
++        }
++    }
++}
++
++pub(super) fn save(settings: &Path) -> String {
++    match write(&settings.with_file_name(FILE), Preset::current()) {
++        Ok(()) => "Trainer settings saved. Toggles will load next time.".into(),
++        Err(e) => format!("Trainer settings not saved: {e}"),
++    }
++}
++
++pub(super) fn reset(settings: &Path) -> String {
++    // Reset current switches even if the disk is read-only. Report failure
++    // separately so an old saved preset is not silently described as erased.
++    let preset = Preset::default();
++    preset.apply();
++    match write(&settings.with_file_name(FILE), preset) {
++        Ok(()) => "Defaults restored and saved. Toggles switched off.".into(),
++        Err(e) => format!("Toggles off, but defaults NOT saved: {e}"),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn all_presets_round_trip() {
++        for bits in 0..(1u16 << KEYS.len()) {
++            let p = Preset(bits);
++            assert_eq!(Preset::decode(&p.encode()).unwrap(), p);
++        }
++    }
++    #[test]
++    fn malformed_presets_fail_closed() {
++        let text = Preset(3).encode();
++        for bad in ["".to_owned(), text.replace("version=1", "version=2"), text.replace("god_mode=1", "god_mode=true"), format!("{text}god_mode=1\n"), text.replace("slow_motion=0\n", ""), format!("{text}spawn=1\n")] {
++            assert!(Preset::decode(&bad).is_err());
++        }
++    }
++    #[test]
++    fn save_replace_and_read_does_not_touch_bookmarks() {
++        let dir = std::env::temp_dir().join(format!("bunny-prefs-test-{}-{}", std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));
++        fs::create_dir(&dir).unwrap();
++        let path = dir.join(FILE);
++        let book = dir.join("cheats-bookmarks.ini");
++        fs::write(&book, "next=2\n1=1,2,3\n").unwrap();
++        assert_eq!(read(&path).unwrap(), None);
++        write(&path, Preset(0x3ff)).unwrap();
++        assert_eq!(read(&path).unwrap(), Some(Preset(0x3ff)));
++        write(&path, Preset::default()).unwrap();
++        assert_eq!(read(&path).unwrap(), Some(Preset::default()));
++        assert_eq!(fs::read_to_string(book).unwrap(), "next=2\n1=1,2,3\n");
++        fs::remove_dir_all(dir).unwrap();
++    }
++}
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings.rs mod/nativ64/crates/nativ64-title/src/hle/settings.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/settings.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/settings.rs	2026-12-16 15:21:22.828133180 +0000
+@@ -3,6 +3,7 @@
+ //! settings file left out: under vkx the launcher and vkx's own menu own the settings.
+ 
+ mod bookmarks;
++mod trainer_prefs;
+ mod menu;
+ 
+ use std::path::PathBuf;
+@@ -34,5 +35,7 @@
+ /// [`init_vkx_menu`] with the bookmarks file (`cheats-bookmarks.ini`) beside `path`: a fresh,
+ /// closed page (the tests' way to start over in a folder of their own).
+ pub fn init_vkx_menu_at(path: PathBuf, send: fn(&str)) {
+-    *state() = Some(State { path, book: None, last_position: None, menu: menu::cheats_only(send) });
++    let mut guard = state();
++    trainer_prefs::load(&path);
++    *guard = Some(State { path, book: None, last_position: None, menu: menu::cheats_only(send) });
+ }
+diff -ruN orig/nativ64/crates/nativ64-title/src/tables/cheats.rs mod/nativ64/crates/nativ64-title/src/tables/cheats.rs
+--- orig/nativ64/crates/nativ64-title/src/tables/cheats.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/tables/cheats.rs	2026-12-16 15:17:24.023523087 +0000
+@@ -204,7 +204,7 @@
+     item("clock_picker", "Pick a clock time", "Choose an hour and minute, then confirm to move the clock forward.", Action::ClockPicker),
+     item("pocket_cash", "Display cash", "Read the cash item in the active player's inventory once.", Action::ReadCash),
+     item("repair_vehicle", "Instant repair", "Fix the current vehicle and restore its engine, body, tank and cleanliness.", Action::RepairVehicle),
+-    item("bookmarks", "Bookmarks", "Save, visit or delete a bookmark. When driving, use the vehicle position.", Action::SavePosition),
++    item("bookmarks", "Teleport", "Save, visit or delete a bookmark. When driving, use the vehicle position.", Action::SavePosition),
+ ];
+ 
+ /// Keep the nativ64-only rows off the other host.
+diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/nativ64-title/tests/cheats.rs
+--- orig/nativ64/crates/nativ64-title/tests/cheats.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/tests/cheats.rs	2026-12-16 15:17:24.023804726 +0000
+@@ -994,7 +994,7 @@
+     std::fs::write(&path, saved).unwrap();
+     settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
+     press(68); press(105); press(103); // wrap to last visible row
+-    assert!(!text().contains("Bookmarks"));
++    assert!(!text().contains("Teleport"));
+     press(28);
+     assert!(!text().contains("Save current position"));
+     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+diff -ruN orig/nativ64/crates/nativ64-vkx/src/window.rs mod/nativ64/crates/nativ64-vkx/src/window.rs
+--- orig/nativ64/crates/nativ64-vkx/src/window.rs	2026-12-16 08:45:37.000000000 +0000
++++ mod/nativ64/crates/nativ64-vkx/src/window.rs	2026-12-16 15:16:49.323536375 +0000
+@@ -85,6 +85,12 @@
+ 
+ unsafe extern "C" {
+     fn vkx_set_menu_text(text: *const u8, bytes: u32);
++    fn vkx_bunny_menu_pad(buttons: u32, neutral: i32);
++    fn vkx_bunny_menu_held() -> i32;
++}
++
++pub fn bunny_menu_held() -> bool {
++    unsafe { vkx_bunny_menu_held() != 0 }
+ }
+ 
+ pub fn menu_text(text: &str) {
+@@ -166,6 +172,9 @@
+                  started vkx: the window's events are not pumped there (SDL wants its own thread)"
+             )
+         });
++    } else if PAGE.get().is_some() {
++        let (buttons, neutral) = nativ64::gameinput::bunny_pad_snapshot();
++        unsafe { vkx_bunny_menu_pad(buttons, i32::from(neutral)) };
+     }
+ }
+ 
+diff -ruN orig/vkx-native/abi/bunny_pad.h mod/vkx-native/abi/bunny_pad.h
+--- orig/vkx-native/abi/bunny_pad.h	1970-01-01 00:00:00.000000000 +0000
++++ mod/vkx-native/abi/bunny_pad.h	2026-12-16 15:16:49.323626159 +0000
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++#include <cstdint>
++namespace bunny {
++constexpr uint32_t combo = 0x800 | 0x100;
++constexpr uint32_t directions = 0x40 | 0x80 | 0x100 | 0x200;
++struct Action { bool toggle = false; uint32_t buttons = 0; };
++struct Pad {
++    uint32_t last = 0, repeated = 0;
++    uint64_t next = 0;
++    bool initialized = false, wait_release = false;
++    Action step(uint32_t bits, bool open, uint64_t ms) {
++        // Never open on a combination that was held before the first poll.
++        if (!initialized) { last = bits; initialized = true; return {}; }
++        uint32_t pressed = bits & ~last;
++        bool toggle = (bits & combo) == combo && (last & combo) != combo;
++        last = bits;
++        if (toggle) { repeated = 0; wait_release = true; return {true, 0}; }
++        if (wait_release) {
++            if ((bits & combo) == 0) wait_release = false;
++            return {};
++        }
++        if (!open) { repeated = 0; return {}; }
++        if (pressed & directions) {
++            uint32_t d = pressed & directions;
++            repeated = d & (0u - d); next = ms + 350;
++        } else if (!(bits & repeated)) { repeated = 0; }
++        else if (ms >= next) { pressed |= repeated; next = ms + 90; }
++        return {false, pressed & (directions | 0x4 | 0x8)};
++    }
++};
++}
+diff -ruN orig/vkx-native/abi/vkx_hud.cpp mod/vkx-native/abi/vkx_hud.cpp
+--- orig/vkx-native/abi/vkx_hud.cpp	2026-12-16 08:45:37.000000000 +0000
++++ mod/vkx-native/abi/vkx_hud.cpp	2026-12-16 15:16:49.323691486 +0000
+@@ -6,6 +6,7 @@
+ #include "vkx.h"
+ #include "vkx_hud.h"
+ #include "settings_menu.h"
++#include "bunny_pad.h"
+ 
+ #include "diag/timeline.h"
+ #include "gfx/d3d12_xs.h"
+@@ -132,6 +133,7 @@
+ namespace sm = vkx::settings_menu;
+ 
+ std::atomic<bool> g_menu_open{false};
++std::atomic<bool> g_bunny_release{false};
+ sm::Menu g_menu_state; // the window thread changes it, the presenting thread reads it: guarded by g_menu_mu
+ bool g_ready = false;  // g_menu_state built (guarded by g_menu_mu)
+ std::mutex g_menu_mu;
+@@ -300,6 +302,7 @@
+         apply_live_locked(m.pages[size_t(pi)].rows[size_t(ri)]);
+     if (had)
+         m.status = "Changes not applied were discarded";
++    g_bunny_release.store(true, std::memory_order_release);
+     g_menu_open.store(false, std::memory_order_release);
+     host::app::runlog_line(false, "vkx: settings menu closed (%s)", m.status.c_str());
+ }
+@@ -557,6 +560,57 @@
+ 
+ } // namespace vkx
+ 
++// Reuse the native menu's page, renderer and keyboard handlers. Called only on
++// the window owner thread, using the existing GameInput physical reader.
++extern "C" int32_t vkx_bunny_menu_held() {
++    return settings_ui::g_host_key.load(std::memory_order_acquire) &&
++        (settings_ui::g_menu_open.load(std::memory_order_acquire) ||
++         g_menu_visible.load(std::memory_order_acquire) ||
++         settings_ui::g_bunny_release.load(std::memory_order_acquire));
++}
++
++extern "C" void vkx_bunny_menu_pad(uint32_t buttons, int32_t neutral) {
++    using namespace settings_ui;
++    if (!g_host_key.load(std::memory_order_acquire)) return;
++    static bunny::Pad pad;
++    const bool open = g_menu_open.load(std::memory_order_acquire);
++    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count();
++    const auto a = pad.step(buttons, open, uint64_t(now));
++    if (open || a.toggle) g_bunny_release.store(true, std::memory_order_release);
++    if (a.toggle) {
++        std::lock_guard<std::mutex> lk(g_menu_mu);
++        if (g_menu_open.load(std::memory_order_acquire)) {
++            if (g_menu_state.request_close()) close_menu_locked();
++        } else {
++            menu_init_locked();
++            auto& m = g_menu_state;
++            const auto it = std::find_if(m.pages.begin(), m.pages.end(), [](const sm::Page& p) { return p.host; });
++            if (it != m.pages.end()) {
++                follow_overlay_locked(); m.opened(); m.page = int(it - m.pages.begin());
++                g_menu_open.store(true, std::memory_order_release);
++                host_open(true);
++            }
++        }
++    } else if (open) {
++        const struct { uint32_t bit, key; } keys[] = {{0x8,sm::kEsc}, {0x4,sm::kEnter},
++            {0x40,sm::kUp}, {0x80,sm::kDown}, {0x100,sm::kLeft}, {0x200,sm::kRight}};
++        for (auto k : keys) if (a.buttons & k.bit) {
++            if (g_menu_open.load(std::memory_order_acquire)) {
++                vkx::settings_menu_input(0, k.key, true, false);
++                // Release even when the press closed a submenu. In that case the next
++                // host-page open clears the synthetic held state (see menu.rs).
++                if (!g_menu_open.load(std::memory_order_acquire)) {
++                    if (auto key = g_host_key.load(std::memory_order_acquire)) key(k.key, 0);
++                } else vkx::settings_menu_input(0, k.key, false, false);
++            }
++            break; // one action per poll
++        }
++    }
++    if (!g_menu_open.load(std::memory_order_acquire) && neutral && !a.toggle)
++        g_bunny_release.store(false, std::memory_order_release);
++}
++
+ extern "C" int32_t vkx_hud(int32_t set_level, VkxHudState* out) {
+     if (set_level >= VKX_HUD_OFF && set_level <= VKX_HUD_FULL)
+         g_level.store(uint8_t(set_level), std::memory_order_release);
