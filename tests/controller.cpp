@@ -28,5 +28,5 @@ int main() {
     assert(!initial.step(combo,false,0).toggle);
     assert(!initial.step(combo,false,1).toggle);
     initial.step(0,false,2);assert(initial.step(combo,false,3).toggle);
-    std::cout << "Controller state tests: 22 assertions passed\n";
+    std::cout << "Controller state tests passed\n";
 }

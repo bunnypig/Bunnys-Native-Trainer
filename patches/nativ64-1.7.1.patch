@@ -674,17 +674,86 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/tables/cheats.rs mod/nativ64/cra
  
  /// Keep the nativ64-only rows off the other host.
 diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/nativ64-title/tests/cheats.rs
---- orig/nativ64/crates/nativ64-title/tests/cheats.rs	2026-12-16 08:45:37.000000000 +0000
-+++ mod/nativ64/crates/nativ64-title/tests/cheats.rs	2026-12-16 15:17:24.023804726 +0000
-@@ -994,7 +994,7 @@
+--- orig/nativ64/crates/nativ64-title/tests/cheats.rs
++++ mod/nativ64/crates/nativ64-title/tests/cheats.rs
+@@ -508,6 +508,39 @@
+ }
+ 
+ #[test]
++fn trainer_menu_saves_and_resets_toggles_without_changing_teleports() {
++    let _l = lock();
++    let dir = std::env::temp_dir().join(format!("trainer-menu-{}", std::process::id()));
++    std::fs::create_dir(&dir).unwrap();
++    let preset = dir.join("bunny-trainer-settings.ini");
++    let book = dir.join("cheats-bookmarks.ini");
++    let saved = "next=10\n9=1,2,3\n";
++    let enabled = concat!(
++        "version=1\ngod_mode=1\nvehicle_god_mode=1\nnever_wanted=1\ninvisibility=1\n",
++        "infinite_ammunition=1\nunlimited_stamina=1\nfast_running=1\nno_ragdoll=1\n",
++        "freeze_clock=1\nslow_motion=1\n"
++    );
++    std::fs::write(&book, saved).unwrap();
++    std::fs::write(&preset, enabled).unwrap();
++    settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
++    std::fs::remove_file(&preset).unwrap();
++    press(68); press(103); press(103); // open, wrap to Reset, move up to Save
++    assert!(!preset.exists());
++    press(28);
++    assert!(text().contains("Trainer settings saved"));
++    assert_eq!(std::fs::read_to_string(&preset).unwrap(), enabled);
++    press(108); press(28); // Restore Defaults
++    assert!(text().contains("Defaults restored and saved"));
++    let disabled = format!("version=1\n{}", enabled.strip_prefix("version=1\n").unwrap().replace("=1", "=0"));
++    assert_eq!(std::fs::read_to_string(&preset).unwrap(), disabled);
++    press(103); press(28); // save again to verify the live switches were reset
++    assert_eq!(std::fs::read_to_string(&preset).unwrap(), disabled);
++    assert_eq!(std::fs::read_to_string(&book).unwrap(), saved);
++    press(68);
++    std::fs::remove_dir_all(dir).unwrap();
++}
++
++#[test]
+ fn vkx_cheats_page_is_single_page_and_queues_one_pick_without_loading_larp_settings() {
+     let _l = lock();
+     static PANEL: Mutex<String> = Mutex::new(String::new());
+@@ -526,7 +559,7 @@
+     assert!(settings::is_open());
+     for code in [15, 105, 106, 104, 109] { tap(code); }
+     let panel = PANEL.lock().unwrap().clone();
+-    assert!(panel.starts_with("Single-player cheats") && panel.contains(">Restore health"), "{panel}");
++    assert!(panel.starts_with("Bunny Native Trainer - single player") && panel.contains(">Restore health"), "{panel}");
+     assert!(!panel.contains("F10") && !panel.contains("F8"));
+     forget_ran();
+     tap(108);
+@@ -993,8 +1026,10 @@
+     let saved = "next=10\n9=1,2,3\n";
      std::fs::write(&path, saved).unwrap();
      settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
-     press(68); press(105); press(103); // wrap to last visible row
+-    press(68); press(105); press(103); // wrap to last visible row
 -    assert!(!text().contains("Bookmarks"));
++    press(68); press(105);
++    // Inspect the catalog where Teleport would appear, before the trainer rows.
++    for _ in 0..item("bookmarks") { press(108); }
 +    assert!(!text().contains("Teleport"));
      press(28);
      assert!(!text().contains("Save current position"));
      assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats/script.rs mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
+--- orig/nativ64/crates/nativ64-title/tests/cheats/script.rs
++++ mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
+@@ -157,7 +157,11 @@
+     std::fs::create_dir_all(&dir).unwrap();
+     std::fs::write(dir.join("cheats-bookmarks.ini"), contents).unwrap();
+     settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
+-    press(68); press(105); press(103); press(28);
++    press(68); press(105);
++    // The trainer adds rows below Teleport. Up from the top now selects Restore Defaults.
++    for _ in 0..item("bookmarks") { press(108); }
++    press(28);
++    assert!(text().contains("Teleport"));
+     assert!(text().contains("Save current position"));
+     dir
+ }
 diff -ruN orig/nativ64/crates/nativ64-vkx/src/window.rs mod/nativ64/crates/nativ64-vkx/src/window.rs
 --- orig/nativ64/crates/nativ64-vkx/src/window.rs	2026-12-16 08:45:37.000000000 +0000
 +++ mod/nativ64/crates/nativ64-vkx/src/window.rs	2026-12-16 15:16:49.323536375 +0000
