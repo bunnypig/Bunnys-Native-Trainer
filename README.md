@@ -1,53 +1,140 @@
-# Bunny's Native Trainer 0.1.1 — development preview
+# Bunny's Native Trainer
 
-Standalone extension of nativ64's own Cheats page (F10), pinned to **nativ64 1.7.1**, for single-player use with the reviewed game executable 1.0.2.1. No VISE core, Luau, LD_PRELOAD or second renderer is required. The source modifications compile into nativ64-run. The normal launcher still launches it.
+**0.1.1 · Development preview · Single-player only**
 
-## Start on Fedora KDE
+Bunny's Native Trainer adds 22 entries to the **F10 → Cheats** page in
+[Panzanella's Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
+Open the trainer directly with **RB + D-pad Left**, save your favorite switches,
+and keep using the normal launcher.
 
-1. Install the official **extracted nativ64 1.7.1 binary release** into your existing folder. Do not remove the earlier VISE trainer files or the backup of your game saves.
-2. Close the game and nativ64 launcher. Extract this project anywhere, e.g. Downloads. Open `start.sh` as an executable, or run `bash start.sh` from this folder. If Qt is missing: `sudo dnf install python3-pyside6` (first-time GUI dependency).
-3. Choose the extracted nativ64 folder (containing `run.sh` and `VERSION`, normally `~/Games/Linux-Native`) and the game folder containing `MicrosoftGame.config`. They may be the same if the game files are stored there.
-4. Optionally select your own original 1.7.1 source archive. Otherwise the manager tries the upstream tag archive and uses the included reviewed snapshot if the request fails or the files do not match. “Check source” checks all 1,312 source files and the patch without building or changing your installation.
-5. Click **Build & Install**. If the upstream `build.sh check` reports missing tools, use **Install Fedora dependencies** and approve the package installation, then retry. The actual build runs as your normal user. SDKs, tools and Rust dependencies are fetched by the upstream build script; even bundled source is not a fully offline build. Allow enough disk space for the source, compiler outputs, caches and backups.
-6. Launch the normal nativ64 launcher. By default the manager enables its existing Cheats switch and removes the old VISE runner override/preload from the launcher's Extra variables, preserving other options and backing up the files. If loading another profile disables Cheats, turn it on again under Sound and game. Do not load an old preset containing a NATIV64_RUN override.
+The included Python and Qt manager builds a patched runner locally and backs up
+the original. You don't need a separate overlay, a VISE installation or a preload library.
 
-## 0.1.1 changes
+> **Back up your saves before playing.** The installer leaves game files and saves
+> alone, but the game can save changes made while playing, including money.
+> Switch off active toggles before changing characters or missions.
 
-- Renames the visible Bookmarks entry and subpage heading to **Teleport**. The internal key and `cheats-bookmarks.ini` filename are unchanged, so saved locations are retained.
-- Unlimited stamina now ports the original VISE prevention technique: config flag 540, full stamina, zero depletion and increased recharge on every elected script tick. Disabling restores the sampled flag and default 1.0 depletion/recharge rates (not mission-specific multipliers). The additional handlers are verified before the option is available. Stale handles are discarded on world changes; disable toggles before switching missions/characters.
-- **Save Trainer Settings** at the bottom of the Cheats page saves all ten ongoing on/off switches (both god modes and all eight added toggles). Saved values are loaded automatically when the trainer starts; they are applied through the existing verified script tick once the player is ready. Turning a switch on or off does not automatically save it. Only explicitly saved toggles are restored; weather selections, clock edits, spawning, cash, teleports, repairs, and other one-time actions are not replayed.
-- **Restore Defaults** at the bottom of the page turns all ten switches off and writes an all-off preset. A write failure is reported; the in-game switches are still turned off. This does not undo one-time changes, modify the game's save files, or change nativ64 graphics/audio settings. It leaves all saved teleport locations intact. Both actions are available with A or Enter; pressing Up at the top of the list wraps to Restore Defaults.
-- The preset is separate from the launcher and bookmark files: `~/.local/state/nativ64-launcher/bunny-trainer-settings.ini`. Writes use a temporary file and atomic rename, with strict decoding and an all-off fallback on malformed files. If you wish to disable the saved toggles manually while the game is closed, delete just this preset file.
-- Existing 0.1.0 installations can be upgraded with Build & Install; there is no need to restore first or reinstall nativ64.
+## Compatibility
+
+| Component | Requirement |
+| --- | --- |
+| Runner | The **extracted 1.7.1 binary release** from [Linux-Native](https://git.gtahub.st/Panzanella/linux-native). AppImages and other versions are unsupported. |
+| Game | Your own files for build **1.0.2.1**, including `MicrosoftGame.config`. The manager checks the executable's SHA-256 before building. |
+| Manager | Linux, Python 3.11 or newer, PySide6 and GNU Patch. Automatic dependency installation is available on Fedora. |
+| Build | Several GB of free space and internet access for the upstream toolchain, SDKs and dependencies. |
+
+## Get started on Fedora KDE
+
+1. Close the game and launcher. Keep your save backup and any previous VISE files.
+2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/main.zip)
+   and extract it. Open a terminal in the folder containing `start.sh`.
+3. If needed, install the GUI and patch tool with `sudo dnf install python3-pyside6 patch`.
+   Start the manager as your regular user with `bash start.sh`.
+4. Select the extracted nativ64 folder containing `run.sh` and `VERSION`, then the game folder
+   containing `MicrosoftGame.config`. These can be the same directory.
+5. Choose **Check source** to verify the source and patch without touching your installation.
+   You can leave the optional archive field blank.
+6. Choose **Build & Install**. If the build check reports missing tools, use
+   **Install Fedora dependencies**, review the package list and retry. Upgrading from
+   0.1.0 uses the same steps.
+7. Launch nativ64 as usual. If a launcher profile hides the trainer, enable
+   **Settings → Sound and game → Cheats** and check for an old `NATIV64_RUN` override.
+
+By default, the manager enables Cheats and removes old runner and VISE overrides
+from the launcher's Extra variables. It backs up launcher settings before applying
+changes. Review the checkboxes before installing if you use a custom runner.
 
 ## Controls
 
-- RB + D-pad Left opens the built-in Bunny Trainer page directly; repeat the chord to close the menu.
-- D-pad navigates; hold a direction for repeat. A selects; B returns/closes.
-- F10 and keyboard navigation remain available, including the other built-in settings pages.
-- The title input is held while the host menu is displayed, and the controller must return to neutral after closing it. The opening chord may briefly reach the game before the window's next poll; this is a preview and the integrated capture must be tested in game.
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Open or close | RB + D-pad Left | F10, then navigate to the Cheats page |
+| Move or adjust | D-pad | Arrow keys |
+| Select | A | Enter |
+| Go back | B | Escape |
 
-## First feature migration
+Release the controller buttons after closing the menu. The opening shortcut may
+briefly reach the game before the next input poll. In-game input capture still needs testing.
 
-Original nativ64 features remain, including health, god mode, vehicle god mode, cash, built-in spawn entries, clock/weather and saved-position/waypoint functions. The patch adds 22 rows: clear wanted level; never wanted; invisibility; infinite ammunition; unlimited stamina; fast running; no ragdoll; freeze clock; slow motion; wanted 1/3/6; vehicle speed boost; clean vehicle; lights on/off; close doors; engine on/off; refill current ammo; Save Trainer Settings; Restore Defaults. The 0.1.0 installation and GUI were reported working in-game; the stamina fix, save/reset controls, and other untested features still require verification. Each extra native is gated by the upstream full game-file SHA-256 check and an embedded-handler-ID check; unavailable entries are not called. Toggles follow the current player, use sampled or documented default restoration values, and may be explicitly saved between sessions. Test on a backed-up single-player save and disable the toggles before switching characters/missions. The original Stage 4.1 expanded vehicle catalog, custom theme palettes, super jump, weapon removal, predefined destinations and several other features are still pending. This uses the upstream UI, not the separate VISE layout.
+## Trainer features
 
-## Safety and recovery
+The built-in health, god modes, cash, vehicle spawning, clock, weather and
+saved-position actions remain available. The trainer adds the following controls.
 
-The installer requires a matching 1.7.1 extracted release and reviewed 1.0.2.1 game digest. It builds in the user cache, performs a no-game runner startup check, creates `nativ64-run.bunny-original-1.7.1` in the runner directory, and atomically replaces `nativ64-run` only after a successful compilation and smoke test. It refuses to overwrite an unexpected runner or invalid backup. No game files or saves are written. The launcher configuration changes are backed up in `~/.local/share/bunnys-native-trainer/backups/` (or XDG_DATA_HOME). Restore original returns the original runner without deleting other settings. If you want to go back to VISE Stage 4.1, restore its previous NATIV64_RUN wrapper from your backup; the manager does not delete VISE files.
+| Group | Added entries |
+| --- | --- |
+| Player | Invisibility, infinite ammunition, unlimited stamina, fast running, no ragdoll, refill current ammo |
+| Wanted level | Clear wanted level, never wanted, set level 1, 3 or 6 |
+| Time | Freeze clock, slow motion |
+| Vehicle | Speed boost, clean vehicle, headlights on or off, close doors, engine on or off |
+| Preferences | Save Trainer Settings, Restore Defaults |
 
-Full logs are saved in `~/.local/share/bunnys-native-trainer/logs/`. A failed build retains its workspace under `~/.cache/bunnys-native-trainer/` (or XDG_CACHE_HOME) for inspection; successful builds remove the temporary workspace and retain the Cargo target cache. You can manually remove failed workspaces when nothing is building.
+The patch checks the game build and the identifiers of the additional handlers.
+An action can be unavailable if its checks fail.
 
-## Version policy and source
+### Changes in 0.1.1
 
-This version intentionally supports only 1.7.1. Future releases need a reviewed patch and exact source manifest before compilation. The standalone manager can use the same flow for future compatibility packages; automatic arbitrary-version patching is not implemented. The source downloader uses the official project's conventional tag archive URL; network access to that endpoint could not be verified in the development environment, so a verified 1.7.1 archive is bundled. Source is included for GPL compliance and offline inspection; the original copyright notices and licenses are retained. The separate additions are GPL-3.0-or-later; handler identifiers derive from VISE's MIT-licensed native map (notice in `licenses/VISE-MIT.txt`).
+- **Teleport** replaces the Bookmarks label. Your locations stay in `cheats-bookmarks.ini`.
+- **Unlimited stamina** now maintains stamina on each eligible script tick. Turning it
+  off restores the sampled flag and default depletion and recharge rates. Missions
+  with custom rates may need to set those rates again.
+- **Save Trainer Settings** records all ten switches, including both god modes.
+  They load on the next launch. Switches are saved only when you choose this option.
+  One-time actions such as teleports, cash changes and repairs are never replayed.
+- **Restore Defaults** turns all switches off and saves that state. It preserves
+  teleport locations and launcher settings. If saving fails, the current switches
+  still turn off, but the previous preset may load next time.
 
-## Development and testing
+Press **Up** from the first row to reach Restore Defaults, then **Up** again to save.
+To clear a saved preset manually, close the game and remove only
+`~/.local/state/nativ64-launcher/bunny-trainer-settings.ini`.
 
-- `patches/nativ64-1.7.1.patch`: native C++/Rust integration; strict patch check against the bundled source.
-- `manager.py`, `manager_backend.py`: Qt GUI and installer backend.
-- `python3 tests/test_manager.py`: nine automated tests; uses fake runner fixtures for installation/restore, and real 1.7.1 source for extraction and patch verification.
-- `tests/controller.cpp`: compile with a C++20 compiler and `-I<patched-source>/vkx-native/abi`; tests controller combo, input edges, repeat and release.
-- `trainer_prefs.rs` contains Rust tests for all 1,024 possible toggle presets, malformed files, atomic replacement and bookmark preservation. These tests are included but cannot be run here without Rust.
-- Full native compilation, GUI rendering, integrated capture and gameplay execution have not been tested in the development environment (Rust/Vulkan/SDL3 and PySide6 unavailable).
+## Restore the original runner
 
-Optional headless source check: `python3 manager_backend.py source-check --offline`. The GUI is recommended for normal installation. Never run the manager as root; only the explicitly approved Fedora package installation elevates privileges.
+Close the game and launcher, select the same nativ64 folder and choose **Restore original**.
+The manager checks the backup and installed runner against its recorded hashes.
+It keeps your current launcher settings. To resume an older VISE setup, restore
+its runner override separately from your settings backup.
+
+| File or directory | Purpose |
+| --- | --- |
+| `nativ64-run.bunny-original-1.7.1` beside `nativ64-run` | Original runner backup |
+| `~/.local/share/bunnys-native-trainer/backups/` | Launcher configuration backups |
+| `~/.local/share/bunnys-native-trainer/logs/` | Operation logs |
+| `~/.cache/bunnys-native-trainer/` | Build cache and failed build directories |
+
+The manager follows `XDG_DATA_HOME` and `XDG_CACHE_HOME` when set. It checks the
+new runner's startup without a game before replacing the installed runner.
+
+## Source and verification
+
+[The patch](patches/nativ64-1.7.1.patch) contains the Rust and C++ changes.
+[The GUI](manager.py) calls [the installer backend](manager_backend.py).
+The manager checks all 1,312 source files against the
+[SHA-256 manifest](source/manifest-1.7.1.json) before applying the patch with zero fuzz.
+It can use a local archive, the [upstream tag archive](https://git.gtahub.st/Panzanella/linux-native/archive/v1.7.1.tar.gz)
+or the identical [bundled copy](source/linux-native-v1.7.1.tar.gz). Keep the bundled
+archive in place. The manager also reads the launcher's switch definitions from it.
+
+Run these checks as a regular user from the project directory. Neither requires game files.
+
+```bash
+python3 manager_backend.py source-check --offline
+python3 tests/test_manager.py
+```
+
+See [test results and reproduction steps](TEST-RESULTS.txt) for the controller
+and Rust tests, including the limits of testing without the game. The full
+Vulkan runner build and gameplay in 0.1.1 still need verification.
+
+## Credits and license
+
+This independent project builds on [Panzanella's Linux-Native](https://git.gtahub.st/Panzanella/linux-native)
+and its contributors' work. The trainer additions are licensed under the
+[GNU General Public License, version 3 or later](LICENSE). Handler identifiers
+come from letilav0's VISE native map under the [MIT license](licenses/VISE-MIT.txt).
+
+The unmodified Linux-Native source archive retains its original notices and
+component licenses. See `linux-native/LICENSES.md` inside the archive for details.
+Game files, compiled runners and third-party runtime SDKs are excluded. Review
+the separate SDK terms before redistributing any linked binary.

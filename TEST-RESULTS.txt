@@ -1,6 +1,52 @@
-Bunny's Native Trainer 0.1.1 — local checks
-PASS: nine Python backend tests including upgrade from 0.1.0, backup, restore, settings, source verification and patch application.
-PASS: strict patch dry-run against original nativ64 1.7.1 source.
-PASS: C++20 controller state helper compiled with -Wall -Wextra -Werror and passed its assertions.
-PASS: Python syntax compilation; start.sh shell syntax.
-NOT TESTED: full Rust/C++ Vulkan runner compilation, Rust preset unit tests, actual in-game stamina, save/reset or remote download. These require verification on the target system.
+Bunny's Native Trainer 0.1.1
+Linux x86-64, Python 3.12, PySide6 6.12, Rust 1.100.1
+
+Trainer checks
+
+  PASS  All 9 Python backend tests, including simulated upgrade and restore.
+  PASS  All 1,312 source files match the supplied SHA-256 manifest.
+  PASS  The patch applies to nativ64 1.7.1 with zero fuzz.
+  PASS  The bundled archive is byte-identical to the upstream v1.7.1 download.
+        SHA-256  3dc1fc32b3f4b754d50a178d87b48e0e2f62a097e09d7c94b5247aafcf002d6d
+  PASS  Python and shell syntax checks.
+  PASS  The Qt manager's offline Check source action in an offscreen session.
+  PASS  C++20 controller state tests, with 23 assertions enabled.
+  PASS  Three Rust preset tests cover all 1,024 switch combinations, invalid
+        input, atomic file replacement and preservation of teleport locations.
+  PASS  The Rust menu test saves and resets ten switches in a fixture and
+        verifies that the teleport file stays unchanged.
+
+Broader nativ64-title suite
+
+                  Passed     Failed    Ignored
+  Upstream 1.7.1     218         49         14
+  With trainer       222         49         14
+
+The same 49 tests failed in both runs. The test host returned ENOSYS for
+process_vm_readv and process_vm_writev on its own process. Several upstream
+tests depend on these calls. The cause of every failure has not been isolated.
+
+The full Vulkan runner build, a real installation, hardware input capture,
+stamina and other in-game behavior still need testing on a supported machine.
+
+Reproduce the automated checks
+
+Run as a regular user from the repository root with Python 3.11+, GNU Patch,
+a C++20 compiler and the upstream Rust toolchain. Cargo may download crates.
+The temporary directory holds the patched source and test executable.
+
+  bash -n start.sh
+  python3 -m py_compile manager.py manager_backend.py tests/test_manager.py
+  python3 manager_backend.py source-check --offline
+  python3 tests/test_manager.py
+  workdir="$(mktemp -d)"
+  python3 -c 'from pathlib import Path; import sys, manager_backend as m; m.prepare_source(Path(sys.argv[1]), online=False)' "$workdir"
+  c++ -std=c++20 -Wall -Wextra -Werror -I"$workdir/src/vkx-native/abi" tests/controller.cpp -o "$workdir/controller"
+  "$workdir/controller"
+  cd "$workdir/src/nativ64"
+  cargo test --locked -p nativ64-title --lib trainer_prefs
+  cargo test --locked -p nativ64-title --test cheats trainer_menu_saves_and_resets
+
+Run the broader comparison from each version's nativ64 directory.
+
+  cargo test --locked -p nativ64-title --lib --test cheats --test vkx_sets --no-fail-fast

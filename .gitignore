@@ -1,0 +1,29 @@
+# Python and local development
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Compiled files and local test workspaces
+/build/
+/target/
+/tests/controller
+*.o
+*.so
+
+# Local installs, logs, launcher settings and saves
+*.log
+*.exe
+*.dll
+MicrosoftGame.config
+nativ64-run
+nativ64-run.bunny-original-*
+bunny-native-install-*.json
+bunny-trainer-settings.ini
+cheats-bookmarks.ini
+manager.json
+settings.json
+config.toml
+ingame.conf
+/backups/
+/saves/
