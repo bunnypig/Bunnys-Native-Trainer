@@ -1,10 +1,15 @@
 # Bunny's Native Trainer
 
-**0.1.4 · Automatic release detection · Model Changer preview · For personal use**
+**[Download v0.1.4 (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/tags/v0.1.4.zip)** · [Release notes](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4) · [Installation](#get-started-on-fedora-kde)
 
-Bunny's Native Trainer adds 24 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
-Open the trainer with **RB + D-pad Left** or use **F10** to browse the menu.
-You can save ten switches as a preset and load them automatically at startup.
+Bunny's Native Trainer adds 24 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native)
+for personal use. Open it with **RB + D-pad Left** or press **F10** and
+select the last page. You can save ten switches as a startup preset.
+
+**New in 0.1.4** · The manager detects your nativ64 release automatically.
+You can [switch models](#model-changer) or [exit the session](#exit-the-current-session)
+from the trainer menu. If you're already running the 0.1.4 preview, you can
+keep using it without rebuilding.
 
 The Python and Qt manager builds a patched runner locally and backs up the
 original. You can keep using the normal launcher. No separate overlay, VISE
@@ -51,7 +56,7 @@ A successful source check alone cannot guarantee runtime compatibility.
 ## Get started on Fedora KDE
 
 1. Close the runner and launcher. Keep your backups and any previous VISE files.
-2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/model-changer.zip)
+2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/tags/v0.1.4.zip)
    and extract it. Open a terminal in the folder containing `start.sh`.
 3. If needed, install the GUI and patch tool with `sudo dnf install python3-pyside6 patch curl`.
    Start the manager as your regular user with `bash start.sh`.
@@ -61,8 +66,8 @@ A successful source check alone cannot guarantee runtime compatibility.
 5. Choose **Check source** to verify the source and patch without touching your installation.
    You can leave the optional archive field blank.
 6. Choose **Build & Install**. If the build check reports missing tools, use
-   **Install Fedora dependencies**, review the package list and retry. Upgrading from
-   earlier 0.1.x previews uses the same steps.
+   **Install Fedora dependencies**, review the package list and retry. Follow the same steps
+   to upgrade from an earlier version.
 7. Launch nativ64 as usual. If the trainer is missing, check that your launcher
    profile enables the menu and that no old `NATIV64_RUN` override is active.
 
@@ -96,7 +101,7 @@ your session or close the launcher.
 
 ## Model Changer
 
-This preview includes **2,313 models** in eight categories and **22 Quick Picks**.
+The catalog includes **2,313 models** in eight categories and **22 Quick Picks**.
 The six reserved entries in the source catalog use a separate switching
 mechanism and are excluded. Availability varies by installation.
 
@@ -121,7 +126,7 @@ Check for **Model Changer 0.1.4** on the confirmation screen. If you still
 see **Loading** followed by the model name, close the runner and launcher,
 open the new manager and run **Build & Install** again.
 
-This preview looks for a compatible script before it requests the model.
+The trainer looks for a compatible script before it requests the model.
 Keep the session running and stay on foot. Each of the following stages has
 an 18-second limit.
 
@@ -134,9 +139,6 @@ an 18-second limit.
 If the problem repeats, include the model name and the exact final message
 in your report. The runner also prints each change of stage with the prefix
 `Bunny Model Changer`.
-
-The model browser and switch logic have been tested with fixtures. A live
-switch and restoration still need verification on a supported installation.
 
 ## Save and reset presets
 
@@ -196,9 +198,9 @@ python3 tests/test_manager.py
 To check another release, use `python3 manager_backend.py source-check --install-dir /path/to/Linux-Native`.
 Restoration uses only the local release record and original backup.
 
-See [test results and reproduction steps](TEST-RESULTS.txt) for the controller
-and Rust tests. The full Vulkan runner build and live input capture still need
-verification on a supported system.
+The maintainer confirmed that installation and model switching work on
+nativ64 1.7.5. See [test results and reproduction steps](TEST-RESULTS.txt)
+for automated checks, known failures and the limits of testing.
 
 ## Credits and license
 
@@ -209,7 +211,7 @@ and the model changer flow come from letilav0's VISE project under the
 [MIT license](licenses/VISE-MIT.txt). VISE's model catalog derives from
 ACDevkit/Kerosene's `data/peds.txt` under the [MIT license](licenses/Kerosene-MIT.txt).
 
-The unmodified Linux-Native source archive retains its original notices and
-component licenses. See `linux-native/LICENSES.md` inside the archive for details.
+Both Linux-Native source archives retain their original notices and
+component licenses. See `linux-native/LICENSES.md` inside each archive for details.
 This repository excludes compiled runners and third-party runtime SDKs.
 Review the separate SDK terms before redistributing any linked binary.

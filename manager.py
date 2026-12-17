@@ -13,7 +13,7 @@ class Window(W.QWidget):
         try: prefs=json.loads(self.prefs.read_text())
         except (OSError,ValueError):prefs={}
         layout=W.QVBoxLayout(self);title=W.QLabel("Bunny's Native Trainer");font=title.font();font.setPointSize(21);font.setBold(True);title.setFont(font);layout.addWidget(title)
-        layout.addWidget(W.QLabel('Development preview  •  Automatic nativ64 release detection'))
+        layout.addWidget(W.QLabel('Automatic nativ64 release detection'))
         form=W.QFormLayout();layout.addLayout(form)
         self.install=self.path_row(form,'nativ64 installation',prefs.get('install_dir',str(Path.home()/'Games/Linux-Native')))
         self.release=W.QLabel()

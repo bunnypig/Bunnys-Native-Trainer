@@ -1,6 +1,13 @@
 Bunny's Native Trainer 0.1.4
 Linux x86-64, Python 3.12, PySide6 6.12, Rust 1.100.1
 
+Live installation
+
+  The maintainer reported that the 0.1.4 installation and Model Changer
+  worked on nativ64 1.7.5. This release uses the same trainer patches as
+  the tested preview, commit ced59c7. The release updates documentation
+  and removes the preview label from the manager.
+
 Installer
 
   PASS  All 24 Python tests, including a simulated build and startup, upgrades
@@ -54,8 +61,9 @@ test host returned ENOSYS for process_vm_readv and process_vm_writev on its
 own process. Several upstream tests depend on these calls. The cause of
 every failure has not been isolated.
 
-The full Vulkan build and link, installation on a live system, hardware
-input, live model switching and other in-session behavior remain unverified.
+The automated environment did not link or launch the full Vulkan runner.
+The live report covers one installation. Hardware input, all catalog
+entries and restoration have not been independently verified here.
 
 Reproduce the automated checks
 
