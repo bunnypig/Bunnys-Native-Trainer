@@ -1,28 +1,24 @@
-Bunny's Native Trainer 0.1.4
+Bunny's Native Trainer 0.1.5 preview
 Linux x86-64, Python 3.12, PySide6 6.12, Rust 1.100.1
 
 Live installation
 
-  The maintainer reported that the 0.1.4 installation and Model Changer
-  worked on nativ64 1.7.5. This release uses the same trainer patches as
-  the tested preview, commit ced59c7. The release updates documentation
-  and removes the preview label from the manager.
+  The maintainer confirmed the 0.1.4 installation and Model Changer on
+  nativ64 1.7.5. The grouped menu and Vehicle Spawner in this preview
+  still need a live test. The tests below use the runner sources and
+  simulated requests, without an installed copy of the title.
 
 Installer
 
-  PASS  All 24 Python tests, including a simulated build and startup, upgrades
-        from earlier previews, rollback protection, separate release backups,
+  PASS  All 26 Python tests, including a simulated build and startup, upgrades
+        from 0.1.4 and earlier versions, rollback protection, separate release backups,
         version changes during a build, archive integrity and offline reuse.
   PASS  GNU Patch dry run and application with zero fuzz on both versions.
   PASS  Verified 1,312 source files for 1.7.1 and 1,341 for 1.7.5.
   PASS  Shell and Python syntax checks. The Qt manager's Check source action
         passed offline for both versions in an offscreen session.
-  PASS  Verified the official 1.7.5 binary archive against its SHA-256 and
-        checked its extracted layout, VERSION, runner and launcher switches.
-  PASS  Exercised the automatic download path with the bundled 1.7.5 entry
-        disabled in a test. It matched every file against the official Git
-        tree, applied both patches and repeated the check offline.
-        The separate 1.7.6 fixture simulates a later compatible release.
+  PASS  Verified the extracted 1.7.5 runner layout and detected version.
+        A separate 1.7.6 fixture simulates a later compatible release.
         Future upstream releases have to pass their own checks.
 
 Source archive SHA-256
@@ -40,10 +36,16 @@ Trainer
   PASS  All 12 native gamepad menu tests on 1.7.5, including the direct
         trainer shortcut and ordinary Start + View input. The original C++20
         controller tests passed on 1.7.1 with assertions enabled.
-  PASS  On both releases, 25 Model Changer unit tests, one browser integration
-        test, three preset tests and one menu save/reset test. These cover
-        the cs_donnie selection, script discovery, task ownership, timeouts,
-        restoration, all 1,024 switch combinations and preserved bookmarks.
+  PASS  All 42 focused trainer tests passed on each release. They include
+        the two catalog browsers, five command categories, Back navigation,
+        held-button handling, script selection, timeouts, preservation of
+        the original character after spawning, all 1,024 switch combinations,
+        bookmarks and the exit confirmation.
+  PASS  Verified all 234 entries against VISE's model hash function. The
+        menu test stepped through 18 categories and checked the name and
+        model key on each confirmation. The mock vehicle queue checked the
+        request layout, placement, busy retries, timeouts and release.
+        Only the live runner can confirm that a vehicle actually appears.
   PASS  On both releases, the Exit Game integration test drove an isolated
         child process through held Enter, cancellation, reopening and exit.
         The actual window close handler ended that process after its grace period.
@@ -52,9 +54,9 @@ Broader nativ64-title suite
 
                           Passed     Failed    Ignored
   Upstream 1.7.1             218         49         14
-  1.7.1 with trainer         249         49         14
+  1.7.1 with trainer         260         49         14
   Upstream 1.7.5             218         49         14
-  1.7.5 with trainer         249         49         14
+  1.7.5 with trainer         260         49         14
 
 The same 49 tests failed before and after the patch on each release. The
 test host returned ENOSYS for process_vm_readv and process_vm_writev on its
@@ -62,8 +64,8 @@ own process. Several upstream tests depend on these calls. The cause of
 every failure has not been isolated.
 
 The automated environment did not link or launch the full Vulkan runner.
-The live report covers one installation. Hardware input, all catalog
-entries and restoration have not been independently verified here.
+Hardware input, vehicle placement and restoration have not been verified
+in a live session with this preview.
 
 Reproduce the automated checks
 
@@ -87,6 +89,9 @@ commands in Bash from the repository root.
       (
           cd "$workdir/src/nativ64" || exit 1
           cargo test --locked -p nativ64-title --lib models
+          cargo test --locked -p nativ64-title --lib categories
+          cargo test --locked -p nativ64-title --test cheats vehicle_spawner
+          cargo test --locked -p nativ64-title --test cheats grouped_menu
           cargo test --locked -p nativ64-title --test cheats model_changer_browses
           cargo test --locked -p nativ64-title --lib trainer_prefs
           cargo test --locked -p nativ64-title --test cheats trainer_menu_saves

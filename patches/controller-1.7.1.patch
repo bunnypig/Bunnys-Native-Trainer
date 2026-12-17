@@ -53,7 +53,7 @@ diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/
 +            return ExitCode::from(2);
 +        }
 +        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
-+        eprintln!("BUNNY NATIVE TRAINER release 0.1.4");
++        eprintln!("BUNNY NATIVE TRAINER release 0.1.5");
      }
      nativ64::windowing::set_backend(nativ64_vkx::window::backend());
      match img.run_main() {

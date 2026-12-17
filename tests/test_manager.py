@@ -96,6 +96,20 @@ class BackendTests(unittest.TestCase):
         (self.install/'VERSION').write_text('1.7.1\n')
         self.check_upgrade('0.1.3', '1.7.1')
 
+    def test_upgrade_014_keeps_original_and_preset(self):
+        self.check_upgrade('0.1.4')
+
+    def test_vehicle_spawner_and_grouped_menu(self):
+        source=m.prepare_source(self.root/'vehicles',online=False)
+        hle=source/'nativ64/crates/nativ64-title/src/hle'
+        groups=(hle/'settings/menu/categories.rs').read_text()
+        for label in ('Time and Weather','Wanted','Vehicle manager','Weapons','Player'):
+            self.assertIn(f'"{label}"',groups)
+        catalog=(hle/'cheats/script/models/vehicle_catalog.rs').read_text()
+        self.assertEqual(catalog.count(', &[')-1,18)
+        self.assertEqual(catalog.count(', 0x'),234)
+        self.assertIn('Spawn {name}',(hle/'settings/menu/models.rs').read_text())
+
     def test_per_release_backups_and_restore_after_in_place_update(self):
         for version in ('1.7.1','1.7.5','1.8.0'):
             (self.install/'VERSION').write_text(version+'\n')
@@ -148,6 +162,8 @@ class BackendTests(unittest.TestCase):
                     self.assertIn('BUNNY_PAGE',controller.read_text())
                     self.assertIn('set_pad_menu()', (s/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text())
                 menu=(s/'nativ64/crates/nativ64-title/src/hle/settings/menu.rs').read_text()
+                self.assertIn('Vehicle Spawner',menu)
+                self.assertIn('mod categories;',menu)
                 self.assertIn('Exit Game?',menu)
                 self.assertIn('external::event(Event::Close',menu)
 

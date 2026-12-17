@@ -1,15 +1,16 @@
 # Bunny's Native Trainer
 
-**[Download v0.1.4 (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/tags/v0.1.4.zip)** · [Release notes](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4) · [Installation](#get-started-on-fedora-kde)
+**[Download the 0.1.5 preview (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/vehicle-spawner.zip)** · [Installation](#get-started-on-fedora-kde) · [Menu guide](#menu-guide) · [Stable 0.1.4](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4)
 
-Bunny's Native Trainer adds 24 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native)
-for personal use. Open it with **RB + D-pad Left** or press **F10** and
-select the last page. You can save ten switches as a startup preset.
+Bunny's Native Trainer is a personal-use menu for
+[Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
+Open it with **RB + D-pad Left** or press **F10** and select the last page.
 
-**New in 0.1.4** · The manager detects your nativ64 release automatically.
-You can [switch models](#model-changer) or [exit the session](#exit-the-current-session)
-from the trainer menu. If you're already running the 0.1.4 preview, you can
-keep using it without rebuilding.
+**New in the 0.1.5 preview** · Commands are grouped into five categories.
+Open **Vehicle manager → [Vehicle Spawner](#vehicle-spawner)** to browse 234 vehicles
+or **Player → [Model Changer](#model-changer)** to switch models.
+If you're upgrading from 0.1.4, run **Build & Install** from the new folder
+once. Your saved switches and teleport bookmarks carry over.
 
 The Python and Qt manager builds a patched runner locally and backs up the
 original. You can keep using the normal launcher. No separate overlay, VISE
@@ -56,7 +57,7 @@ A successful source check alone cannot guarantee runtime compatibility.
 ## Get started on Fedora KDE
 
 1. Close the runner and launcher. Keep your backups and any previous VISE files.
-2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/tags/v0.1.4.zip)
+2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/vehicle-spawner.zip)
    and extract it. Open a terminal in the folder containing `start.sh`.
 3. If needed, install the GUI and patch tool with `sudo dnf install python3-pyside6 patch curl`.
    Start the manager as your regular user with `bash start.sh`.
@@ -91,6 +92,43 @@ also reach the active application before the next input poll.
 On 1.7.5, **Start + View** still opens the regular settings menu. The
 trainer shortcut takes you directly to the last page.
 
+## Menu guide
+
+Choose a category with **A** or **Enter**. Press **B** or **Escape** to
+return to the previous level. At the main menu, Back closes the trainer.
+
+| Category | Commands |
+| --- | --- |
+| Time and Weather | Change weather, pick a time, advance or freeze the clock, slow motion |
+| Wanted | Add or remove a star, set a level, clear it or enable Never wanted |
+| Vehicle manager | Vehicle Spawner, five original spawn shortcuts, repairs, protection, speed, cleaning, lights, doors and engine |
+| Weapons | Infinite ammunition and refill current ammo |
+| Player | Model Changer, health, god mode, cash, teleport, invisibility, stamina, fast running and no ragdoll |
+
+Save Trainer Settings, Restore Defaults and Exit stay on the main menu.
+Availability depends on the active session and the runner's build checks.
+
+## Vehicle Spawner
+
+1. Stand on foot in an open area with room for a vehicle about eight metres ahead.
+2. Open **Vehicle manager → Vehicle Spawner**. Choose one of 18 categories,
+   then select a vehicle. For a first test, try **Super → Progen Emerus**.
+3. Check the name on the confirmation screen. Press **A** or **Enter** to
+   request it, or **B** or **Escape** to cancel. Stay on foot while it loads.
+
+Use Up and Down to browse. Left and Right jump 12 entries at a time.
+The 234 entries follow the Linux VISE Stage 4.1 list. The five original
+shortcuts in Vehicle manager work separately.
+
+**Request accepted** means the runner took the request. Look ahead for the
+vehicle before trying again. The trainer leaves existing vehicles alone and
+keeps you on foot. It never saves a spawn as a startup action.
+
+If the queue stays busy or loading times out, try another location or vehicle.
+**Browse only** means the required build checks failed. For troubleshooting,
+record the vehicle name and last message from the menu or look for
+`Bunny Vehicle Spawner` in the runner log.
+
 ## Exit the current session
 
 Save your progress first. From the first trainer row, press **Up** once to
@@ -106,8 +144,7 @@ The six reserved entries in the source catalog use a separate switching
 mechanism and are excluded. Availability varies by installation.
 
 1. Back up your data, switch off active toggles and stand on foot in an open area.
-2. Open the trainer. From the first row, press **Up** four times to reach
-   **Model Changer**. Press **A** or **Enter**.
+2. Open **Player → Model Changer** with **A** or **Enter**.
 3. Choose **Quick Picks** or a category. Use Up and Down to browse, or Left
    and Right to jump 12 entries. Select a model, then confirm with **A** or
    **Enter**. Use **B** or **Escape** to cancel.
@@ -122,8 +159,8 @@ If restoration fails, close without saving and return to your backup.
 
 ### If a model stalls
 
-Check for **Model Changer 0.1.4** on the confirmation screen. If you still
-see **Loading** followed by the model name, close the runner and launcher,
+Look for **Model Changer 0.1.5** on the confirmation screen. If you see
+an older version, close the runner and launcher,
 open the new manager and run **Build & Install** again.
 
 The trainer looks for a compatible script before it requests the model.
@@ -198,16 +235,17 @@ python3 tests/test_manager.py
 To check another release, use `python3 manager_backend.py source-check --install-dir /path/to/Linux-Native`.
 Restoration uses only the local release record and original backup.
 
-The maintainer confirmed that installation and model switching work on
-nativ64 1.7.5. See [test results and reproduction steps](TEST-RESULTS.txt)
+The maintainer confirmed installation and model switching in 0.1.4 on
+nativ64 1.7.5. Live testing of the 0.1.5 preview is pending. See [test results and reproduction steps](TEST-RESULTS.txt)
 for automated checks, known failures and the limits of testing.
 
 ## Credits and license
 
 This independent project builds on [Panzanella's Linux-Native](https://git.gtahub.st/Panzanella/linux-native)
 and its contributors' work. The trainer additions are licensed under the
-[GNU General Public License, version 3 or later](LICENSE). Handler identifiers
-and the model changer flow come from letilav0's VISE project under the
+[GNU General Public License, version 3 or later](LICENSE). Handler identifiers,
+the model switching logic, the vehicle catalog and the vehicle request format
+come from letilav0's VISE project under the
 [MIT license](licenses/VISE-MIT.txt). VISE's model catalog derives from
 ACDevkit/Kerosene's `data/peds.txt` under the [MIT license](licenses/Kerosene-MIT.txt).
 
