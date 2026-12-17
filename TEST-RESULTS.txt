@@ -1,17 +1,32 @@
-Bunny's Native Trainer 0.1.5 preview
+Bunny's Native Trainer 0.1.6 preview
 Linux x86-64, Python 3.12, PySide6 6.12, Rust 1.100.1
 
 Live installation
 
   The maintainer confirmed the 0.1.4 installation and Model Changer on
-  nativ64 1.7.5. The grouped menu and Vehicle Spawner in this preview
-  still need a live test. The tests below use the runner sources and
-  simulated requests, without an installed copy of the title.
+  nativ64 1.7.5 and reported a successful Comet spawn in 0.1.5 followed
+  by the controller problem. The 0.1.6 fix still needs a live test.
+
+Controller regression
+
+  Reproduced on 0.1.5. After selecting Sports, confirming Pfister Comet S2
+  and closing the menu with B, the first D-pad input closed the reopened
+  page. The controller can stop forwarding releases after the page closes.
+  The next input then carries the previous Back press.
+
+  PASS  On nativ64 1.7.5, a separate local replay sent simulated pad states
+        through the native controller gate, vkx menu dispatcher and trainer
+        page. The old code failed on both RB + Left and Start + Select.
+        All 20 reopen and navigation cycles passed with the fix, ten per
+        shortcut. The replay covered menu input without a live vehicle queue.
+  PASS  Three tests in the common patch cover reopening after Back, missing
+        releases during tab changes, and keys held on focus changes on both
+        runner versions.
 
 Installer
 
-  PASS  All 26 Python tests, including a simulated build and startup, upgrades
-        from 0.1.4 and earlier versions, rollback protection, separate release backups,
+  PASS  All 27 Python tests, including a simulated build and startup, upgrades
+        from 0.1.5 and earlier versions, rollback protection, separate release backups,
         version changes during a build, archive integrity and offline reuse.
   PASS  GNU Patch dry run and application with zero fuzz on both versions.
   PASS  Verified 1,312 source files for 1.7.1 and 1,341 for 1.7.5.
@@ -36,7 +51,7 @@ Trainer
   PASS  All 12 native gamepad menu tests on 1.7.5, including the direct
         trainer shortcut and ordinary Start + View input. The original C++20
         controller tests passed on 1.7.1 with assertions enabled.
-  PASS  All 42 focused trainer tests passed on each release. They include
+  PASS  All 45 focused trainer tests passed on each release. They include
         the two catalog browsers, five command categories, Back navigation,
         held-button handling, script selection, timeouts, preservation of
         the original character after spawning, all 1,024 switch combinations,
@@ -54,9 +69,9 @@ Broader nativ64-title suite
 
                           Passed     Failed    Ignored
   Upstream 1.7.1             218         49         14
-  1.7.1 with trainer         260         49         14
+  1.7.1 with trainer         263         49         14
   Upstream 1.7.5             218         49         14
-  1.7.5 with trainer         260         49         14
+  1.7.5 with trainer         263         49         14
 
 The same 49 tests failed before and after the patch on each release. The
 test host returned ENOSYS for process_vm_readv and process_vm_writev on its
@@ -92,6 +107,7 @@ commands in Bash from the repository root.
           cargo test --locked -p nativ64-title --lib categories
           cargo test --locked -p nativ64-title --test cheats vehicle_spawner
           cargo test --locked -p nativ64-title --test cheats grouped_menu
+          cargo test --locked -p nativ64-title --test cheats controller_reopen
           cargo test --locked -p nativ64-title --test cheats model_changer_browses
           cargo test --locked -p nativ64-title --lib trainer_prefs
           cargo test --locked -p nativ64-title --test cheats trainer_menu_saves

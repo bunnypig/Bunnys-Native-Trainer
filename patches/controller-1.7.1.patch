@@ -53,7 +53,7 @@ diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/
 +            return ExitCode::from(2);
 +        }
 +        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
-+        eprintln!("BUNNY NATIVE TRAINER release 0.1.5");
++        eprintln!("BUNNY NATIVE TRAINER release 0.1.6");
      }
      nativ64::windowing::set_backend(nativ64_vkx::window::backend());
      match img.run_main() {
@@ -189,7 +189,7 @@ diff -ruN orig/vkx-native/abi/vkx_hud.cpp mod/vkx-native/abi/vkx_hud.cpp
 +            if (g_menu_open.load(std::memory_order_acquire)) {
 +                vkx::settings_menu_input(0, k.key, true, false);
 +                // Release even when the press closed a submenu. In that case the next
-+                // host-page open clears the synthetic held state (see menu.rs).
++                // host-page open clears the synthetic held state (see glue.rs).
 +                if (!g_menu_open.load(std::memory_order_acquire)) {
 +                    if (auto key = g_host_key.load(std::memory_order_acquire)) key(k.key, 0);
 +                } else vkx::settings_menu_input(0, k.key, false, false);

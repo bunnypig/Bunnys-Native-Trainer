@@ -2,7 +2,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs mod/n
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs
 @@ -0,0 +1,238 @@
-+//! Bunny's Native Trainer 0.1.5. GPL-3.0-or-later.
++//! Bunny's Native Trainer 0.1.6. GPL-3.0-or-later.
 +//! Handler IDs and RVAs from VISE's MIT-licensed 1.0.2.1 native map. The parent
 +//! install is gated by the full reviewed executable SHA-256. Also check each
 +//! handler's embedded ID in its own bounded code region before exposing a row.
@@ -937,7 +937,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
      let enter = |down| glue::vkx_menu_key(KeyEvent::Key { code: 28, down });
      for full in [false, true] {
          let before = hle_cheats::runs();
-@@ -993,10 +1038,150 @@
+@@ -993,10 +1038,241 @@
      let saved = "next=10\n9=1,2,3\n";
      std::fs::write(&path, saved).unwrap();
      settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
@@ -1089,6 +1089,97 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
 +    press(1);
 +    assert!(!settings::is_open());
 +    std::fs::remove_dir_all(dir).unwrap();
++}
++
++#[test]
++fn controller_reopen_after_backing_out_of_comet_accepts_the_first_button() {
++    let _l = lock();
++    static PANEL: Mutex<String> = Mutex::new(String::new());
++    let dir = std::env::temp_dir().join(format!("bunny-pad-back-{}", std::process::id()));
++    settings::init_vkx_menu_at(dir.join("settings.ini"), |p| *PANEL.lock().unwrap() = p.into());
++    glue::vkx_menu_key(KeyEvent::Focus(true));
++    let key = |code, down| glue::vkx_cheats_key(KeyEvent::Key { code, down });
++    let tap = |code| { assert!(key(code, true)); assert!(key(code, false)); };
++    glue::vkx_cheats_open(true);
++    for code in [108, 108, 28, 28, 108, 28] { tap(code); }
++    assert!(text().contains("Vehicle Spawner / Sports"));
++    for _ in 0..5 { tap(108); }
++    tap(28);
++    assert!(text().contains("Spawn Pfister Comet S2"));
++    tap(28); // The fixture exercises the menu, without a live vehicle queue.
++    for _ in 0..3 { tap(1); }
++    assert!(PANEL.lock().unwrap().contains(">Vehicle manager"));
++    for _ in 0..3 {
++        // B closes the host page. The pad gate stops routing releases
++        // once the overlay has closed. Both shortcuts reopen this same page.
++        assert!(!key(1, true));
++        assert!(!settings::is_open());
++        glue::vkx_cheats_open(true);
++        assert!(key(108, true), "new D-pad press repeated the old Back action");
++        assert!(key(108, false));
++        assert!(PANEL.lock().unwrap().contains(">Weapons"));
++        tap(103);
++        assert!(!key(1, true));
++        glue::vkx_cheats_open(true);
++        tap(28);
++        assert!(PANEL.lock().unwrap().contains(">Vehicle Spawner"));
++        tap(1);
++    }
++    glue::vkx_cheats_open(false);
++    assert!(!settings::is_open());
++}
++
++#[test]
++fn controller_reopen_after_page_switch_does_not_replay_confirm_or_directions() {
++    let _l = lock();
++    static PANEL: Mutex<String> = Mutex::new(String::new());
++    let dir = std::env::temp_dir().join(format!("bunny-pad-page-{}", std::process::id()));
++    settings::init_vkx_menu_at(dir.join("settings.ini"), |p| *PANEL.lock().unwrap() = p.into());
++    glue::vkx_menu_key(KeyEvent::Focus(true));
++    let key = |code, down| glue::vkx_cheats_key(KeyEvent::Key { code, down });
++    glue::vkx_cheats_open(true);
++    assert!(key(28, true)); // A enters Time and Weather.
++    assert!(text().contains("Next weather"));
++    glue::vkx_cheats_open(false); // Leave before the release reaches the page.
++    glue::vkx_cheats_open(true);
++    assert!(key(108, true));
++    assert!(PANEL.lock().unwrap().contains(">Wanted"));
++    glue::vkx_cheats_open(false); // And again with Down still held.
++    glue::vkx_cheats_open(true);
++    assert!(key(28, true));
++    assert!(PANEL.lock().unwrap().contains(">Wanted level +1"));
++    assert!(key(28, true)); // held confirm is not a second selection
++    assert!(key(28, false));
++    assert!(key(1, true));
++    assert!(key(1, false));
++    assert!(!key(1, true));
++    glue::vkx_cheats_open(true);
++    assert!(!key(1, true), "a fresh Back must still close the menu");
++    assert!(!key(1, false));
++}
++
++#[test]
++fn controller_reopen_keeps_focus_and_held_key_protection() {
++    let _l = lock();
++    let dir = std::env::temp_dir().join(format!("bunny-pad-focus-{}", std::process::id()));
++    settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
++    let confirm = |down| glue::vkx_cheats_key(KeyEvent::Key { code: 28, down });
++    glue::vkx_menu_key(KeyEvent::Focus(false));
++    glue::vkx_cheats_open(true);
++    assert!(confirm(true) && confirm(false));
++    assert!(text().contains("Main menu"));
++    glue::vkx_cheats_open(false);
++    glue::vkx_menu_key(KeyEvent::Focus(true));
++    glue::vkx_menu_key(KeyEvent::Held(28));
++    glue::vkx_cheats_open(true);
++    assert!(confirm(true) && confirm(false));
++    assert!(text().contains("Main menu"));
++    assert!(confirm(true));
++    assert!(text().contains("Next weather"));
++    glue::vkx_cheats_open(true); // Redundant page notification while A is down.
++    assert!(confirm(true) && confirm(false));
++    assert!(text().contains("Next weather"));
++    glue::vkx_cheats_open(false);
 +}
 diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats/script.rs mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
 --- orig/nativ64/crates/nativ64-title/tests/cheats/script.rs
@@ -5668,7 +5759,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +        "Model Changer"
 +    };
 +    if let Some(action) = b.confirm {
-+        rows.push(line(format!("{title} 0.1.5")));
++        rows.push(line(format!("{title} 0.1.6")));
 +        rows.push(rule());
 +        rows.push(line(match action {
 +            Pick::Vehicle((name, _)) => format!("Spawn {name} about 8 m ahead?"),
@@ -6609,3 +6700,45 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/categories.rs 
 +        }
 +    }
 +}
+diff -ruN orig/nativ64/crates/nativ64-title/src/glue.rs mod/nativ64/crates/nativ64-title/src/glue.rs
+--- orig/nativ64/crates/nativ64-title/src/glue.rs
++++ mod/nativ64/crates/nativ64-title/src/glue.rs
+@@ -87,6 +87,11 @@
+     }
+ }
+ 
++fn menu_keyboard() -> std::sync::MutexGuard<'static, MenuKeyboard> {
++    static MENU: std::sync::LazyLock<std::sync::Mutex<MenuKeyboard>> = std::sync::LazyLock::new(Default::default);
++    MENU.lock().unwrap_or_else(|e| e.into_inner())
++}
++
+ /// Install the vkx-only view of the existing single-player cheat page.
+ pub fn start_vkx_menu(send: fn(&str)) -> bool {
+     if !crate::hle::cheats::active() || !nativ64::gameinput::set_keyboard_taken(crate::hle::settings::is_open) {
+@@ -103,13 +108,12 @@
+ pub fn vkx_menu_key(event: nativ64_gpu::wsi::KeyEvent) -> bool {
+     use nativ64_gpu::wsi::KeyEvent;
+     use crate::hle::settings;
+-    static MENU: std::sync::LazyLock<std::sync::Mutex<MenuKeyboard>> = std::sync::LazyLock::new(Default::default);
+     let was_open = settings::is_open();
+     let menu_event = match event {
+         KeyEvent::Key { code: 87, .. } | KeyEvent::Held(87) => return false,
+         other => other,
+     };
+-    let held = MENU.lock().unwrap_or_else(|e| e.into_inner()).held(menu_event);
++    let held = menu_keyboard().held(menu_event);
+     if let Some(held) = held { settings::input(held, held != 0); }
+     matches!(event, KeyEvent::Key { down: true, .. }) && (was_open || settings::is_open())
+ }
+@@ -118,6 +122,11 @@
+ pub fn vkx_cheats_open(open: bool) {
+     use crate::hle::settings;
+     if open != settings::is_open() {
++        // A pad release may go to another page or be dropped after B closes
++        // the overlay. A self-close skips the host's close callback, so clear
++        // the previous page's keys on entry too. Preserve focus and the
++        // release requirement for keys held when focus returned.
++        menu_keyboard().down = 0;
+         settings::input(settings::TOGGLE, true);
+         settings::input(0, false);
+     }

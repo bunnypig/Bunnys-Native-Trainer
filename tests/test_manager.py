@@ -99,6 +99,9 @@ class BackendTests(unittest.TestCase):
     def test_upgrade_014_keeps_original_and_preset(self):
         self.check_upgrade('0.1.4')
 
+    def test_upgrade_015_keeps_original_and_preset(self):
+        self.check_upgrade('0.1.5')
+
     def test_vehicle_spawner_and_grouped_menu(self):
         source=m.prepare_source(self.root/'vehicles',online=False)
         hle=source/'nativ64/crates/nativ64-title/src/hle'
@@ -162,6 +165,8 @@ class BackendTests(unittest.TestCase):
                     self.assertIn('BUNNY_PAGE',controller.read_text())
                     self.assertIn('set_pad_menu()', (s/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text())
                 menu=(s/'nativ64/crates/nativ64-title/src/hle/settings/menu.rs').read_text()
+                glue=(s/'nativ64/crates/nativ64-title/src/glue.rs').read_text()
+                self.assertIn('menu_keyboard().down = 0;',glue)
                 self.assertIn('Vehicle Spawner',menu)
                 self.assertIn('mod categories;',menu)
                 self.assertIn('Exit Game?',menu)

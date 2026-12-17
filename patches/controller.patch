@@ -22,7 +22,7 @@ diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/
 +        }
 +        nativ64::gameinput::enable_bunny_shortcut();
 +        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
-+        eprintln!("BUNNY NATIVE TRAINER release 0.1.5");
++        eprintln!("BUNNY NATIVE TRAINER release 0.1.6");
      }
      // The gamepad's Start and View together open the same menu.
      if nativ64_vkx::window::set_pad_menu() {

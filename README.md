@@ -1,16 +1,22 @@
 # Bunny's Native Trainer
 
-**[Download the 0.1.5 preview (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/vehicle-spawner.zip)** · [Installation](#get-started-on-fedora-kde) · [Menu guide](#menu-guide) · [Stable 0.1.4](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4)
+**[Download the 0.1.6 preview (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/vehicle-spawner.zip)** · [Installation](#get-started-on-fedora-kde) · [Menu guide](#menu-guide) · [Stable 0.1.4](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4)
 
 Bunny's Native Trainer is a personal-use menu for
 [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
 Open it with **RB + D-pad Left** or press **F10** and select the last page.
 
-**New in the 0.1.5 preview** · Commands are grouped into five categories.
+**Controller fix in 0.1.6** · In 0.1.5, closing the menu with **B** could
+leave Back held when the menu reopened. The next button would close the
+menu again. The trainer now clears old button presses when you return.
+
+To upgrade, close the runner and launcher, extract the preview to a new folder
+and run `bash start.sh` there. Choose **Build & Install** once. Saved switches
+and teleport bookmarks carry over. The vehicle confirmation screen should
+show **Vehicle Spawner 0.1.6**.
+
 Open **Vehicle manager → [Vehicle Spawner](#vehicle-spawner)** to browse 234 vehicles
 or **Player → [Model Changer](#model-changer)** to switch models.
-If you're upgrading from 0.1.4, run **Build & Install** from the new folder
-once. Your saved switches and teleport bookmarks carry over.
 
 The Python and Qt manager builds a patched runner locally and backs up the
 original. You can keep using the normal launcher. No separate overlay, VISE
@@ -159,7 +165,7 @@ If restoration fails, close without saving and return to your backup.
 
 ### If a model stalls
 
-Look for **Model Changer 0.1.5** on the confirmation screen. If you see
+Look for **Model Changer 0.1.6** on the confirmation screen. If you see
 an older version, close the runner and launcher,
 open the new manager and run **Build & Install** again.
 
@@ -236,7 +242,8 @@ To check another release, use `python3 manager_backend.py source-check --install
 Restoration uses only the local release record and original backup.
 
 The maintainer confirmed installation and model switching in 0.1.4 on
-nativ64 1.7.5. Live testing of the 0.1.5 preview is pending. See [test results and reproduction steps](TEST-RESULTS.txt)
+nativ64 1.7.5 and a successful Comet spawn in 0.1.5. The 0.1.6 controller
+fix still needs a live test. See [test results and reproduction steps](TEST-RESULTS.txt)
 for automated checks, known failures and the limits of testing.
 
 ## Credits and license
