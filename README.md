@@ -1,8 +1,8 @@
 # Bunny's Native Trainer
 
-**0.1.3 · Model Changer preview · For personal use**
+**0.1.4 · Automatic release detection · Model Changer preview · For personal use**
 
-Bunny's Native Trainer adds 23 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
+Bunny's Native Trainer adds 24 menu entries to [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
 Open the trainer with **RB + D-pad Left** or use **F10** to browse the menu.
 You can save ten switches as a preset and load them automatically at startup.
 
@@ -17,17 +17,43 @@ installation or preload library is required.
 
 | Component | Requirement |
 | --- | --- |
-| Runner | The **extracted nativ64 1.7.1 binary release**. AppImages and other versions are unsupported. |
+| Runner | An **extracted nativ64 binary release** with `run.sh` and `VERSION`. Includes source for 1.7.1 and 1.7.5. Later stable tags are checked automatically. AppImages are unsupported. |
 | Local installation | Build **1.0.2.1** with its original configuration file. The manager verifies the executable's SHA-256 before building. |
-| Manager | Linux, Python 3.11 or newer, PySide6 and GNU Patch. Automatic dependency installation is available on Fedora. |
+| Manager | Linux, Python 3.11 or newer, PySide6, curl and GNU Patch. Automatic dependency installation is available on Fedora. |
 | Build | Several GB of free space and internet access for the upstream toolchain, SDKs and dependencies. |
+
+## After a nativ64 update
+
+1. Close the launcher and runner. Install the new official binary release as usual.
+2. Open this same trainer manager with `bash start.sh`. Select the updated folder
+   and check **Detected release**. Leave the optional source archive blank.
+3. Keep **Fetch and verify matching upstream source** enabled. Click **Build & Install**.
+   The manager checks compatibility first. **Check source** runs those source checks
+   separately if you want to check a release without compiling.
+
+The manager runs on demand. You can reuse this download after compatible
+updates. It keeps a separate original runner for each version, including
+when you update in place. If you have an older modified runner and the
+updater left it in place, extract the new official binary release into a
+clean folder before building.
+
+For a new stable version, the manager looks up the exact `vX.Y.Z` tag
+on the [upstream repository](https://git.gtahub.st/Panzanella/linux-native).
+It checks the source against that commit’s file list, content IDs and
+executable flags. The first check needs internet access, even if you supply
+a local archive. Later checks can use the verified copy in the cache.
+
+If the tag is missing, wait for upstream to publish it. If the patch or a
+required interface changes, the manager stops before replacing the runner.
+Keep using the official release until a compatible patch is available.
+A successful source check alone cannot guarantee runtime compatibility.
 
 ## Get started on Fedora KDE
 
 1. Close the runner and launcher. Keep your backups and any previous VISE files.
 2. [Download the trainer ZIP](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/model-changer.zip)
    and extract it. Open a terminal in the folder containing `start.sh`.
-3. If needed, install the GUI and patch tool with `sudo dnf install python3-pyside6 patch`.
+3. If needed, install the GUI and patch tool with `sudo dnf install python3-pyside6 patch curl`.
    Start the manager as your regular user with `bash start.sh`.
 4. In the first field, select the extracted nativ64 folder containing `run.sh` and
    `VERSION`. In the second, select the folder containing the 1.0.2.1 executable
@@ -36,7 +62,7 @@ installation or preload library is required.
    You can leave the optional archive field blank.
 6. Choose **Build & Install**. If the build check reports missing tools, use
    **Install Fedora dependencies**, review the package list and retry. Upgrading from
-   0.1.0, 0.1.1 or 0.1.2 uses the same steps.
+   earlier 0.1.x previews uses the same steps.
 7. Launch nativ64 as usual. If the trainer is missing, check that your launcher
    profile enables the menu and that no old `NATIV64_RUN` override is active.
 
@@ -57,6 +83,17 @@ before applying changes. Review the checkboxes first if you use a custom runner.
 Release the controller buttons after closing the menu. The opening shortcut may
 also reach the active application before the next input poll.
 
+On 1.7.5, **Start + View** still opens the regular settings menu. The
+trainer shortcut takes you directly to the last page.
+
+## Exit the current session
+
+Save your progress first. From the first trainer row, press **Up** once to
+reach the exit entry at the bottom. Select it, release the button, then
+press **A** or **Enter** again to exit. Press **B** or **Escape** to cancel.
+This sends nativ64 the same request as closing its window. It does not save
+your session or close the launcher.
+
 ## Model Changer
 
 This preview includes **2,313 models** in eight categories and **22 Quick Picks**.
@@ -64,7 +101,7 @@ The six reserved entries in the source catalog use a separate switching
 mechanism and are excluded. Availability varies by installation.
 
 1. Back up your data, switch off active toggles and stand on foot in an open area.
-2. Open the trainer. From the first row, press **Up** three times to reach
+2. Open the trainer. From the first row, press **Up** four times to reach
    **Model Changer**. Press **A** or **Enter**.
 3. Choose **Quick Picks** or a category. Use Up and Down to browse, or Left
    and Right to jump 12 entries. Select a model, then confirm with **A** or
@@ -80,7 +117,7 @@ If restoration fails, close without saving and return to your backup.
 
 ### If a model stalls
 
-Check for **Model Changer 0.1.3** on the confirmation screen. If you still
+Check for **Model Changer 0.1.4** on the confirmation screen. If you still
 see **Loading** followed by the model name, close the runner and launcher,
 open the new manager and run **Build & Install** again.
 
@@ -109,7 +146,7 @@ switch and restoration still need verification on a supported installation.
   bookmarks and launcher settings. If the write fails, the switches still turn off
   for the current session, but the previous preset may load next time.
 
-From the first row, press **Up** once to highlight **Restore Defaults** or twice
+From the first row, press **Up** twice to highlight **Restore Defaults** or three times
 to highlight **Save Trainer Settings**. Press **A** or **Enter** to confirm.
 
 To clear the preset manually, close the runner and remove only
@@ -124,30 +161,40 @@ its runner override separately from your settings backup.
 
 | File or directory | Purpose |
 | --- | --- |
-| `nativ64-run.bunny-original-1.7.1` beside `nativ64-run` | Original runner backup |
+| `nativ64-run.bunny-original-X.Y.Z` beside `nativ64-run` | Original runner for that release |
 | `~/.local/share/bunnys-native-trainer/backups/` | Launcher configuration backups |
 | `~/.local/share/bunnys-native-trainer/logs/` | Operation logs |
-| `~/.cache/bunnys-native-trainer/` | Build cache and failed build directories |
+| `~/.cache/bunnys-native-trainer/` | Verified sources, build cache and failed build directories |
 
 The manager follows `XDG_DATA_HOME` and `XDG_CACHE_HOME` when set. It tests the
 new runner's startup before replacing the installed runner.
 
 ## Source and verification
 
-[The patch](patches/nativ64-1.7.1.patch) contains the Rust and C++ changes.
-[The GUI](manager.py) calls [the installer backend](manager_backend.py).
-The manager checks all 1,312 source files against the
-[SHA-256 manifest](source/manifest-1.7.1.json) before applying the patch with zero fuzz.
-It can use a local archive, the [upstream tag archive](https://git.gtahub.st/Panzanella/linux-native/archive/v1.7.1.tar.gz)
-or the identical [bundled copy](source/linux-native-v1.7.1.tar.gz). Keep the bundled
-archive in place. The manager also reads the launcher's switch definitions from it.
+[The common patch](patches/trainer.patch) contains the trainer and its tests.
+The manager selects the [native controller integration](patches/controller.patch)
+for 1.7.5 and newer versions or the [original controller integration](patches/controller-1.7.1.patch)
+for 1.7.1. Both patches must apply with zero fuzz. The manager reads the
+launcher switch definitions from the matching source.
 
-Run these checks as a regular user from the project directory. Both work offline.
+[The GUI](manager.py) calls [the installer backend](manager_backend.py).
+For the two [bundled releases](source/), the manager verifies every source
+file with the matching SHA-256 manifest. The same checks apply to an optional
+local source archive. A later release uses the upstream Git tree as described
+above. Building runs upstream code as your regular user and may fetch SDKs
+and toolchains.
+
+To check the bundled sources and run the manager tests offline, use the
+following commands from the trainer folder.
 
 ```bash
-python3 manager_backend.py source-check --offline
+python3 manager_backend.py source-check --offline --source-version 1.7.1
+python3 manager_backend.py source-check --offline --source-version 1.7.5
 python3 tests/test_manager.py
 ```
+
+To check another release, use `python3 manager_backend.py source-check --install-dir /path/to/Linux-Native`.
+Restoration uses only the local release record and original backup.
 
 See [test results and reproduction steps](TEST-RESULTS.txt) for the controller
 and Rust tests. The full Vulkan runner build and live input capture still need

@@ -7,18 +7,22 @@ import manager_backend as backend
 
 class Window(W.QWidget):
     def __init__(self):
-        super().__init__();self.setWindowTitle("Bunny's Native Trainer Manager — 0.1.3")
+        super().__init__();self.setWindowTitle(f"Bunny's Native Trainer Manager — {backend.PROJECT_VERSION}")
         self.resize(820,680); self.proc=None;self.logfile=None
         self.prefs=backend.data_dir()/'manager.json'
         try: prefs=json.loads(self.prefs.read_text())
         except (OSError,ValueError):prefs={}
         layout=W.QVBoxLayout(self);title=W.QLabel("Bunny's Native Trainer");font=title.font();font.setPointSize(21);font.setBold(True);title.setFont(font);layout.addWidget(title)
-        layout.addWidget(W.QLabel('Standalone native integration  •  nativ64 1.7.1  •  Development preview'))
+        layout.addWidget(W.QLabel('Development preview  •  Automatic nativ64 release detection'))
         form=W.QFormLayout();layout.addLayout(form)
         self.install=self.path_row(form,'nativ64 installation',prefs.get('install_dir',str(Path.home()/'Games/Linux-Native')))
+        self.release=W.QLabel()
+        self.release.setWordWrap(True)
+        self.release.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        form.addRow('Detected release', self.release)
         self.game=self.path_row(form,'Game directory',prefs.get('game_dir') or backend.current_game() or str(Path.home()/'Games/Linux-Native'))
-        self.archive=self.path_row(form,'Optional local source archive',prefs.get('archive',''),file=True);self.archive.setPlaceholderText('Automatic download / bundled verified source')
-        self.online=W.QCheckBox('Download official 1.7.1 source automatically (bundled fallback)');self.online.setChecked(True);form.addRow(self.online)
+        self.archive=self.path_row(form,'Optional local source archive','',file=True);self.archive.setPlaceholderText('Leave blank to match the installed release')
+        self.online=W.QCheckBox('Fetch and verify matching upstream source when needed');self.online.setChecked(True);form.addRow(self.online)
         self.remove=W.QCheckBox('Remove the old NATIV64_RUN / VISE overrides (backed up)');self.remove.setChecked(True);form.addRow(self.remove)
         self.enable=W.QCheckBox('Enable the built-in Cheats switch in the launcher');self.enable.setChecked(True);form.addRow(self.enable)
         self.jobs=W.QSpinBox();self.jobs.setRange(1,max(1,os.cpu_count() or 2));self.jobs.setValue(min(6,os.cpu_count() or 2));form.addRow('Build jobs',self.jobs)
@@ -30,10 +34,25 @@ class Window(W.QWidget):
         self.btn_restore=W.QPushButton('Restore original');self.btn_restore.clicked.connect(self.restore_clicked)
         for b in (self.btn_check,self.btn_deps,self.btn_install,self.btn_restore):row.addWidget(b)
         self.progress=W.QProgressBar();self.progress.setRange(0,100);self.progress.setValue(0);layout.addWidget(self.progress)
-        self.status=W.QLabel('Ready. Source is pinned to nativ64 1.7.1.');layout.addWidget(self.status)
+        self.status=W.QLabel('Ready. Use Check source to test compatibility before building.');layout.addWidget(self.status)
         self.log=W.QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumBlockCount(12000);self.log.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont));layout.addWidget(self.log,1)
         lower=W.QHBoxLayout();layout.addLayout(lower);self.copy=W.QPushButton('Copy visible log');self.copy.clicked.connect(lambda:W.QApplication.clipboard().setText(self.log.toPlainText()));lower.addWidget(self.copy)
         self.openlog=W.QPushButton('Open log folder');self.openlog.clicked.connect(self.open_log_dir);lower.addWidget(self.openlog);lower.addStretch()
+        self.install.textChanged.connect(self.refresh_release)
+        self.install.editingFinished.connect(self.refresh_release)
+        self.refresh_release()
+    def refresh_release(self):
+        try:
+            if not self.install.text().strip():
+                raise RuntimeError('Choose an extracted nativ64 release.')
+            version=backend.installed_version(self.install.text().strip())
+        except (OSError,ValueError,RuntimeError) as error:
+            self.release.setText(str(error))
+            return None
+        detail = ('Bundled source' if version in backend.BUNDLED
+                  else 'Compatibility check required. First use needs internet access.')
+        self.release.setText(f'nativ64 {version}  •  {detail}')
+        return version
     def path_row(self,form,label,initial,file=False):
         field=W.QLineEdit(str(initial));button=W.QPushButton('Browse…');row=W.QHBoxLayout();row.addWidget(field,1);row.addWidget(button)
         def browse():
@@ -47,17 +66,30 @@ class Window(W.QWidget):
         packages=', '.join(backend.FEDORA_PACKAGES)+', rustup if Rust is missing'
         if W.QMessageBox.question(self,'Install packages','Install these Fedora packages with administrator approval?\n\n'+packages)==W.QMessageBox.StandardButton.Yes:self.start('dependencies')
     def install_clicked(self):
-        if W.QMessageBox.question(self,'Build and install','Compile the reviewed nativ64 1.7.1 source with the integrated trainer, then back up and replace the selected runner? Keep the game and launcher closed until it finishes.')==W.QMessageBox.StandardButton.Yes:self.start('install')
+        version=self.refresh_release()
+        if not version:
+            W.QMessageBox.warning(self,'Select nativ64',self.release.text())
+            return
+        text=f'Build the trainer for nativ64 {version} and back up the original runner? Keep the launcher and session closed during the build.'
+        if version not in backend.BUNDLED:
+            text+='\n\nThis release has no bundled patch test. The manager will check the official source before running its build script. A failed check leaves your runner in place.'
+        if W.QMessageBox.question(self,'Build and install',text)==W.QMessageBox.StandardButton.Yes:self.start('install')
     def restore_clicked(self):
-        if W.QMessageBox.question(self,'Restore original runner','Restore the verified backup of the original 1.7.1 runner? Your saves and current launcher settings will not be changed.')==W.QMessageBox.StandardButton.Yes:self.start('restore')
+        version=self.refresh_release()
+        if not version:
+            W.QMessageBox.warning(self,'Select nativ64',self.release.text())
+            return
+        if W.QMessageBox.question(self,'Restore original runner',f'Restore the verified backup for nativ64 {version}? Your saves and current launcher settings will stay in place.')==W.QMessageBox.StandardButton.Yes:self.start('restore')
     def start(self,action):
         if self.proc is not None:return
-        if action in ('install','restore') and not self.install.text().strip():W.QMessageBox.warning(self,'Missing folder','Select the nativ64 installation.');return
+        if action!='dependencies' and not self.refresh_release():
+            W.QMessageBox.warning(self,'Select nativ64',self.release.text())
+            return
         if action=='install' and not self.game.text().strip():W.QMessageBox.warning(self,'Missing folder','Select the game directory.');return
-        self.prefs.parent.mkdir(parents=True,exist_ok=True);backend.atomic_bytes(self.prefs,(json.dumps({'install_dir':self.install.text(),'game_dir':self.game.text(),'archive':self.archive.text()},indent=2)+'\n').encode())
+        self.prefs.parent.mkdir(parents=True,exist_ok=True);backend.atomic_bytes(self.prefs,(json.dumps({'install_dir':self.install.text(),'game_dir':self.game.text()},indent=2)+'\n').encode())
         p=backend.data_dir()/'logs';p.mkdir(parents=True,exist_ok=True);self.logfile=(p/(QtCore.QDateTime.currentDateTime().toString('yyyyMMdd-HHmmss')+'-'+action+'.log')).open('wb')
         self.log.clear();self.progress.setRange(0,0);self.status.setText('Running '+action+'…');self.busy(True)
-        args=[str(backend.BASE/'manager_backend.py'),action,'--install-dir',self.install.text(),'--game-dir',self.game.text(),'--jobs',str(self.jobs.value())]
+        args=[str(backend.BASE/'manager_backend.py'),action,'--install-dir',self.install.text().strip(),'--game-dir',self.game.text(),'--jobs',str(self.jobs.value())]
         if self.archive.text().strip():args+=['--archive',self.archive.text().strip()]
         if not self.online.isChecked():args+=['--offline']
         if not self.remove.isChecked():args+=['--keep-override']
@@ -79,7 +111,7 @@ class Window(W.QWidget):
         self.read_log();self.logfile.close();self.logfile=None
         old=self.proc;self.proc=None
         if old is not None:old.deleteLater()
-        self.busy(False);self.progress.setRange(0,100);self.progress.setValue(100 if code==0 else 0);self.status.setText('Completed successfully.' if code==0 else 'Stopped. Review the build log above.')
+        self.busy(False);self.progress.setRange(0,100);self.progress.setValue(100 if code==0 else 0);self.status.setText('Completed successfully.' if code==0 else 'Stopped. Review the log below.')
     def closeEvent(self,event):
         if self.proc is not None:
             W.QMessageBox.information(self,'Operation running','Keep the manager open while it is building or installing. The working runner is only replaced after a successful build.');event.ignore()

@@ -1,67 +1,8 @@
-diff -ruN orig/nativ64/crates/nativ64/src/gameinput/host.rs mod/nativ64/crates/nativ64/src/gameinput/host.rs
---- orig/nativ64/crates/nativ64/src/gameinput/host.rs	2026-12-16 08:45:37.000000000 +0000
-+++ mod/nativ64/crates/nativ64/src/gameinput/host.rs	2026-12-16 15:16:49.318386242 +0000
-@@ -720,6 +720,10 @@
-     }
- }
- static PUBLISHED: LazyLock<Arc<Mutex<Published>>> = LazyLock::new(Default::default);
-+
-+pub(super) fn bunny_pad_snapshot() -> PadState {
-+    PUBLISHED.lock().unwrap_or_else(|e| e.into_inner()).pad
-+}
- pub(super) struct Cursor {
-     published: Arc<Mutex<Published>>,
-     seen: u64,
-diff -ruN orig/nativ64/crates/nativ64/src/gameinput.rs mod/nativ64/crates/nativ64/src/gameinput.rs
---- orig/nativ64/crates/nativ64/src/gameinput.rs	2026-12-16 08:45:37.000000000 +0000
-+++ mod/nativ64/crates/nativ64/src/gameinput.rs	2026-12-16 15:16:49.319546387 +0000
-@@ -198,6 +198,14 @@
-     INPUT_HELD.set(held).is_ok()
- }
- 
-+/// Physical gamepad only, before masking. Read on the window thread by the trainer.
-+pub fn bunny_pad_snapshot() -> (u32, bool) {
-+    let p = host::bunny_pad_snapshot();
-+    let neutral = p.buttons == 0 && [p.left_trigger, p.right_trigger, p.left_x, p.left_y,
-+        p.right_x, p.right_y].into_iter().all(|v| v.abs() < 0.18);
-+    (p.buttons, neutral)
-+}
-+
- fn input_held() -> bool {
-     INPUT_HELD.get().is_some_and(|f| f())
- }
-diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs
---- orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs	2026-12-16 08:45:37.000000000 +0000
-+++ mod/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs	2026-12-16 15:17:24.025963913 +0000
-@@ -637,7 +637,7 @@
-         if !nativ64_title::glue::start_vkx_menu(nativ64_vkx::window::menu_text)
-             || !nativ64_vkx::window::set_menu_key(nativ64_title::glue::vkx_menu_key)
-             || !nativ64_vkx::window::set_menu_page(
--                "Cheats",
-+                "Bunny Trainer",
-                 nativ64_title::glue::vkx_cheats_open,
-                 nativ64_title::glue::vkx_cheats_key,
-             )
-@@ -646,7 +646,13 @@
-             nativ64_vkx::device::stop();
-             return ExitCode::from(2);
-         }
--        eprintln!("vkx: single-player cheats on the F10 settings menu's Cheats page");
-+        if !nativ64::gameinput::set_input_held(nativ64_vkx::window::bunny_menu_held) {
-+            eprintln!("BUNNY NATIVE TRAINER: input capture unavailable; refusing startup");
-+            nativ64_vkx::device::stop();
-+            return ExitCode::from(2);
-+        }
-+        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
-+        eprintln!("BUNNY NATIVE TRAINER release 0.1.3");
-     }
-     nativ64::windowing::set_backend(nativ64_vkx::window::backend());
-     match img.run_main() {
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	2026-12-16 15:21:59.592676747 +0000
 @@ -0,0 +1,236 @@
-+//! Bunny's Native Trainer 0.1.3. GPL-3.0-or-later.
++//! Bunny's Native Trainer 0.1.4. GPL-3.0-or-later.
 +//! Handler IDs and RVAs from VISE's MIT-licensed 1.0.2.1 native map. The parent
 +//! install is gated by the full reviewed executable SHA-256. Also check each
 +//! handler's embedded ID in its own bounded code region before exposing a row.
@@ -411,23 +352,48 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
  
  /// The menu's actions, as bits of what is held.
  pub const UP: u32 = 1;
-@@ -86,6 +88,7 @@
+@@ -86,6 +88,8 @@
      top: usize,
      clock: Option<ClockDraft>,
      bookmark_row: Option<usize>,
 +    models: Option<models::Browser>,
++    exit_confirm: bool,
      /// The weather row's pick, set with Enter (`cheats::script::weather`).
      weather: Option<cheats::script::weather::Weather>,
      delete_id: Option<u64>,
-@@ -161,6 +164,7 @@
+@@ -152,7 +156,21 @@
+         _ => {}
+     }
+     if act != 0 {
+-        act_on(s, act);
++        if s.menu.exit_confirm {
++            if act & BACK != 0 {
++                s.menu.exit_confirm = false;
++            } else if act & CONFIRM != 0 {
++                // A fresh press only. Release the menu lock before handing
++                // the window owner the same close event as its close button.
++                close(s);
++                drop(guard);
++                use nativ64_gpu::wsi::external::{self, Event};
++                external::event(Event::Close, (0, 0));
++                return true;
++            }
++        } else {
++            act_on(s, act);
++        }
+         if s.menu.open {
+             show(s);
+         }
+@@ -161,6 +179,8 @@
  }
  
  fn close(s: &mut State) {
 +    s.menu.models = None;
++    s.menu.exit_confirm = false;
      s.menu.bookmark_row = None;
      s.menu.delete_id = None;
      s.menu.open = false;
-@@ -191,6 +195,20 @@
+@@ -191,6 +211,21 @@
  /// The god mode rows, after the weather's (`cheats::script::god`).
  const GOD_ROW: usize = usize::MAX - 1;
  const VEHICLE_GOD_ROW: usize = usize::MAX - 2;
@@ -435,6 +401,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
 +const SAVE_TRAINER_ROW: usize = usize::MAX - 3;
 +const RESET_TRAINER_ROW: usize = usize::MAX - 4;
 +const MODEL_ROW: usize = usize::MAX - 5;
++const EXIT_ROW: usize = usize::MAX - 6;
 +fn trainer_control(id: usize) -> Option<(&'static str, &'static str)> {
 +    match id {
 +        SAVE_TRAINER_ROW => Some(("Save Trainer Settings", "Save all on/off trainer switches, including both god modes, for the next game launch.")),
@@ -448,7 +415,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
  
  const GOD_ABOUT: &str = "Keeps you from taking damage, again after a death or a character switch.";
  const VEHICLE_GOD_ABOUT: &str = "Keeps the vehicle you are using from taking damage. A vehicle you leave for another gets its damage back.";
-@@ -216,6 +234,10 @@
+@@ -216,6 +251,11 @@
      let (god, vehicle_god) = cheats::script::god_available();
      if god { rows.push(GOD_ROW); }
      if vehicle_god { rows.push(VEHICLE_GOD_ROW); }
@@ -456,10 +423,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
 +        rows.extend((0..bunny::ROWS.len()).map(|i| BUNNY_ROW + i));
 +        rows.extend([MODEL_ROW, SAVE_TRAINER_ROW, RESET_TRAINER_ROW]);
 +    }
++    rows.push(EXIT_ROW);
      rows
  }
  
-@@ -244,6 +266,7 @@
+@@ -244,6 +284,7 @@
  }
  
  fn act_on_cheats(s: &mut State, act: u32) {
@@ -467,10 +435,14 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
      if let Some(row) = s.menu.bookmark_row { return act_on_bookmarks(s, row, act); }
      let list = visible_cheats();
      let n = list.len();
-@@ -282,6 +305,22 @@
+@@ -282,6 +323,26 @@
          s.menu.note = Some(format!("{label} {}.", on_off(switch)));
          return;
      }
++    if id == EXIT_ROW && act & CONFIRM != 0 {
++        s.menu.exit_confirm = true;
++        return;
++    }
 +    if id == MODEL_ROW && act & CONFIRM != 0 {
 +        s.menu.models = Some(models::Browser::default());
 +        return;
@@ -490,18 +462,29 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
      if act & (LEFT | RIGHT | PREV_PAGE | NEXT_PAGE) != 0 {
          return; // One page: vkx's menu owns the tabs. The clock editor above still uses the arrows.
      }
-@@ -339,6 +378,7 @@
+@@ -339,6 +400,16 @@
  
  /// The Cheats page's panel.
  fn cheats_panel(s: &State) -> Panel {
++    if s.menu.exit_confirm {
++        return Panel { columns: COLUMNS, rows: vec![
++            title_row(), rule(),
++            row(Band::Plain, vec![span(1, "Exit Game?", Tone::Heading)]),
++            row(Band::Plain, vec![span(1, "Unsaved progress will be lost.", Tone::Text)]),
++            rule(),
++            row(Band::Plain, vec![span(1, "A / Enter exit     B / Esc cancel", Tone::Text)]),
++        ] };
++    }
 +    if let Some(b) = s.menu.models.as_ref() { return models::panel(s, b); }
      if let Some(at) = s.menu.bookmark_row { return bookmarks_panel(s, at); }
      let items = crate::tables::cheats::ITEMS;
      let list = visible_cheats();
-@@ -364,8 +404,15 @@
+@@ -364,8 +435,17 @@
          let selected = top + slot == at;
          let (label, value, tone) = if row_id == WEATHER_ROW {
              ("Weather", format!("< {} >", weather_draft(s).label()), Tone::Value)
++        } else if row_id == EXIT_ROW {
++            ("Exit Game", "A / Enter".to_owned(), Tone::Value)
 +        } else if row_id == MODEL_ROW {
 +            ("Model Changer", "Browse >".to_owned(), Tone::Value)
          } else if let Some((label, switch, _)) = god_switch(row_id) {
@@ -514,10 +497,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
          } else {
              let (value, tone) = cheat_state(row_id);
              (items[row_id].label, value.to_owned(), tone)
-@@ -381,7 +428,10 @@
+@@ -381,7 +461,11 @@
      rows.push(rule());
      const WEATHER_ABOUT: &str = "Holds the chosen weather until you pick Live, which hands it back to the game's own forecast.";
      let about = if id == WEATHER_ROW { WEATHER_ABOUT }
++        else if id == EXIT_ROW { "Close the current session. Save your progress first." }
 +        else if id == MODEL_ROW { "Browse models, choose a quick pick or restore the original." }
          else if let Some((_, _, about)) = god_switch(id) { about }
 +        else if let Some((_, about)) = trainer_control(id) { about }
@@ -525,10 +509,12 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
          else { items[id].about };
      let mut about = wrap(about, (COLUMNS - 2) as usize);
      about.resize(ABOUT_ROWS, String::new());
-@@ -390,8 +440,16 @@
+@@ -390,8 +474,18 @@
      }
      let detail = if id == WEATHER_ROW {
          "Left/Right choose, Enter sets it at the game's next update. Missions can still change it.".to_owned()
++    } else if id == EXIT_ROW {
++        "A / Enter opens a confirmation. B / Esc cancels.".into()
 +    } else if id == MODEL_ROW {
 +        "A / Enter opens the catalog. Changes are temporary and require confirmation.".into()
      } else if god_switch(id).is_some() {
@@ -543,7 +529,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
      } else { match (cheats::available(id), s.menu.clock.as_ref().map(|d| d.phase), items[id].action) {
          (Err(why), _, _) => why.text().to_owned(),
          (_, Some(ClockPhase::Waiting), _) => "Waiting for the title clock...".into(),
-@@ -413,7 +471,7 @@
+@@ -413,7 +507,7 @@
      let hints = if s.menu.clock.is_some() {
          "Left/Right hour  Up/Down minute  Enter set  Esc cancel"
      } else {
@@ -552,7 +538,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu.rs mod/nativ64
      };
      rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
      Panel { columns: COLUMNS, rows }
-@@ -531,7 +589,7 @@
+@@ -531,7 +625,7 @@
  fn show(s: &State) {
      let output = panel(s);
      let Some(send) = s.menu.send else { return };
@@ -781,7 +767,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
 +    std::fs::write(&preset, enabled).unwrap();
 +    settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
 +    std::fs::remove_file(&preset).unwrap();
-+    press(68); press(103); press(103); // open, wrap to Reset, move up to Save
++    press(68); press(103); press(103); press(103); // Exit, Reset, Save
 +    assert!(!preset.exists());
 +    press(28);
 +    assert!(text().contains("Trainer settings saved"));
@@ -810,7 +796,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
      assert!(!panel.contains("F10") && !panel.contains("F8"));
      forget_ran();
      tap(108);
-@@ -993,10 +1026,39 @@
+@@ -993,10 +1026,83 @@
      let saved = "next=10\n9=1,2,3\n";
      std::fs::write(&path, saved).unwrap();
      settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
@@ -833,7 +819,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
 +    std::fs::create_dir(&dir).unwrap();
 +    settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
 +    press(68);
-+    for _ in 0..3 { press(103); }
++    for _ in 0..4 { press(103); }
 +    assert!(text().contains("Model Changer"));
 +    press(28);
 +    assert!(text().contains("Quick Picks"));
@@ -852,6 +838,50 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
 +    press(68);
 +    std::fs::remove_dir_all(dir).unwrap();
 +}
++
++#[test]
++fn exit_game_confirms_only_on_a_new_press_and_closes_the_current_runner() {
++    // The real close handler ends its own process after a short grace period.
++    // Run that path only in a dedicated instance of this test binary.
++    const CHILD: &str = "BUNNY_EXIT_TEST_CHILD";
++    if std::env::var_os(CHILD).is_none() {
++        let out = std::process::Command::new(std::env::current_exe().unwrap())
++            .args(["--exact", "exit_game_confirms_only_on_a_new_press_and_closes_the_current_runner",
++                   "--nocapture", "--test-threads=1"])
++            .env(CHILD, "1").output().unwrap();
++        let log = String::from_utf8_lossy(&out.stderr);
++        assert_eq!(out.status.code(), Some(0), "{log}");
++        assert!(log.contains("confirmed exit and closed menu"), "{log}");
++        assert_eq!(log.matches("the window was closed: the title gets WM_CLOSE").count(), 1, "{log}");
++        assert!(log.contains("the title kept running after its window was closed"), "{log}");
++        return;
++    }
++    use nativ64_gpu::wsi::external::{self, Owner};
++    let _l = lock();
++    let _backend = external::install_with(Owner { pump: || {}, set_relative: |_| {} }, false, None);
++    let dir = std::env::temp_dir().join(format!("bunny-exit-{}", std::process::id()));
++    settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
++    press(68);
++    press(103);
++    assert!(text().contains("Exit Game"));
++    for _ in 0..2 { glue::vkx_menu_key(KeyEvent::Key { code: 28, down: true }); }
++    assert!(text().contains("Unsaved progress"));
++    glue::vkx_menu_key(KeyEvent::Key { code: 28, down: false });
++    press(1);
++    assert!(!text().contains("Unsaved progress"));
++    press(28);
++    assert!(text().contains("Exit Game?"));
++    press(68); press(68);
++    assert!(!text().contains("Unsaved progress"));
++    assert!(!dir.join("bunny-trainer-settings.ini").exists());
++    press(28);
++    assert!(text().contains("Exit Game?"));
++    press(28);
++    assert!(!settings::is_open());
++    eprintln!("confirmed exit and closed menu");
++    std::thread::sleep(std::time::Duration::from_secs(8));
++    panic!("the close event did not end the child");
++}
 diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats/script.rs mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
 --- orig/nativ64/crates/nativ64-title/tests/cheats/script.rs
 +++ mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
@@ -861,160 +891,13 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats/script.rs mod/nativ64/c
      settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
 -    press(68); press(105); press(103); press(28);
 +    press(68); press(105);
-+    // The trainer adds rows below Teleport. Up from the top now selects Restore Defaults.
++    // The trainer adds rows below Teleport. Up from the top now selects Exit Game.
 +    for _ in 0..item("bookmarks") { press(108); }
 +    press(28);
 +    assert!(text().contains("Teleport"));
      assert!(text().contains("Save current position"));
      dir
  }
-diff -ruN orig/nativ64/crates/nativ64-vkx/src/window.rs mod/nativ64/crates/nativ64-vkx/src/window.rs
---- orig/nativ64/crates/nativ64-vkx/src/window.rs	2026-12-16 08:45:37.000000000 +0000
-+++ mod/nativ64/crates/nativ64-vkx/src/window.rs	2026-12-16 15:16:49.323536375 +0000
-@@ -85,6 +85,12 @@
- 
- unsafe extern "C" {
-     fn vkx_set_menu_text(text: *const u8, bytes: u32);
-+    fn vkx_bunny_menu_pad(buttons: u32, neutral: i32);
-+    fn vkx_bunny_menu_held() -> i32;
-+}
-+
-+pub fn bunny_menu_held() -> bool {
-+    unsafe { vkx_bunny_menu_held() != 0 }
- }
- 
- pub fn menu_text(text: &str) {
-@@ -166,6 +172,9 @@
-                  started vkx: the window's events are not pumped there (SDL wants its own thread)"
-             )
-         });
-+    } else if PAGE.get().is_some() {
-+        let (buttons, neutral) = nativ64::gameinput::bunny_pad_snapshot();
-+        unsafe { vkx_bunny_menu_pad(buttons, i32::from(neutral)) };
-     }
- }
- 
-diff -ruN orig/vkx-native/abi/bunny_pad.h mod/vkx-native/abi/bunny_pad.h
---- orig/vkx-native/abi/bunny_pad.h	1970-01-01 00:00:00.000000000 +0000
-+++ mod/vkx-native/abi/bunny_pad.h	2026-12-16 15:16:49.323626159 +0000
-@@ -0,0 +1,32 @@
-+// SPDX-License-Identifier: GPL-3.0-or-later
-+#pragma once
-+#include <cstdint>
-+namespace bunny {
-+constexpr uint32_t combo = 0x800 | 0x100;
-+constexpr uint32_t directions = 0x40 | 0x80 | 0x100 | 0x200;
-+struct Action { bool toggle = false; uint32_t buttons = 0; };
-+struct Pad {
-+    uint32_t last = 0, repeated = 0;
-+    uint64_t next = 0;
-+    bool initialized = false, wait_release = false;
-+    Action step(uint32_t bits, bool open, uint64_t ms) {
-+        // Never open on a combination that was held before the first poll.
-+        if (!initialized) { last = bits; initialized = true; return {}; }
-+        uint32_t pressed = bits & ~last;
-+        bool toggle = (bits & combo) == combo && (last & combo) != combo;
-+        last = bits;
-+        if (toggle) { repeated = 0; wait_release = true; return {true, 0}; }
-+        if (wait_release) {
-+            if ((bits & combo) == 0) wait_release = false;
-+            return {};
-+        }
-+        if (!open) { repeated = 0; return {}; }
-+        if (pressed & directions) {
-+            uint32_t d = pressed & directions;
-+            repeated = d & (0u - d); next = ms + 350;
-+        } else if (!(bits & repeated)) { repeated = 0; }
-+        else if (ms >= next) { pressed |= repeated; next = ms + 90; }
-+        return {false, pressed & (directions | 0x4 | 0x8)};
-+    }
-+};
-+}
-diff -ruN orig/vkx-native/abi/vkx_hud.cpp mod/vkx-native/abi/vkx_hud.cpp
---- orig/vkx-native/abi/vkx_hud.cpp	2026-12-16 08:45:37.000000000 +0000
-+++ mod/vkx-native/abi/vkx_hud.cpp	2026-12-16 15:16:49.323691486 +0000
-@@ -6,6 +6,7 @@
- #include "vkx.h"
- #include "vkx_hud.h"
- #include "settings_menu.h"
-+#include "bunny_pad.h"
- 
- #include "diag/timeline.h"
- #include "gfx/d3d12_xs.h"
-@@ -132,6 +133,7 @@
- namespace sm = vkx::settings_menu;
- 
- std::atomic<bool> g_menu_open{false};
-+std::atomic<bool> g_bunny_release{false};
- sm::Menu g_menu_state; // the window thread changes it, the presenting thread reads it: guarded by g_menu_mu
- bool g_ready = false;  // g_menu_state built (guarded by g_menu_mu)
- std::mutex g_menu_mu;
-@@ -300,6 +302,7 @@
-         apply_live_locked(m.pages[size_t(pi)].rows[size_t(ri)]);
-     if (had)
-         m.status = "Changes not applied were discarded";
-+    g_bunny_release.store(true, std::memory_order_release);
-     g_menu_open.store(false, std::memory_order_release);
-     host::app::runlog_line(false, "vkx: settings menu closed (%s)", m.status.c_str());
- }
-@@ -557,6 +560,57 @@
- 
- } // namespace vkx
- 
-+// Reuse the native menu's page, renderer and keyboard handlers. Called only on
-+// the window owner thread, using the existing GameInput physical reader.
-+extern "C" int32_t vkx_bunny_menu_held() {
-+    return settings_ui::g_host_key.load(std::memory_order_acquire) &&
-+        (settings_ui::g_menu_open.load(std::memory_order_acquire) ||
-+         g_menu_visible.load(std::memory_order_acquire) ||
-+         settings_ui::g_bunny_release.load(std::memory_order_acquire));
-+}
-+
-+extern "C" void vkx_bunny_menu_pad(uint32_t buttons, int32_t neutral) {
-+    using namespace settings_ui;
-+    if (!g_host_key.load(std::memory_order_acquire)) return;
-+    static bunny::Pad pad;
-+    const bool open = g_menu_open.load(std::memory_order_acquire);
-+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-+        std::chrono::steady_clock::now().time_since_epoch()).count();
-+    const auto a = pad.step(buttons, open, uint64_t(now));
-+    if (open || a.toggle) g_bunny_release.store(true, std::memory_order_release);
-+    if (a.toggle) {
-+        std::lock_guard<std::mutex> lk(g_menu_mu);
-+        if (g_menu_open.load(std::memory_order_acquire)) {
-+            if (g_menu_state.request_close()) close_menu_locked();
-+        } else {
-+            menu_init_locked();
-+            auto& m = g_menu_state;
-+            const auto it = std::find_if(m.pages.begin(), m.pages.end(), [](const sm::Page& p) { return p.host; });
-+            if (it != m.pages.end()) {
-+                follow_overlay_locked(); m.opened(); m.page = int(it - m.pages.begin());
-+                g_menu_open.store(true, std::memory_order_release);
-+                host_open(true);
-+            }
-+        }
-+    } else if (open) {
-+        const struct { uint32_t bit, key; } keys[] = {{0x8,sm::kEsc}, {0x4,sm::kEnter},
-+            {0x40,sm::kUp}, {0x80,sm::kDown}, {0x100,sm::kLeft}, {0x200,sm::kRight}};
-+        for (auto k : keys) if (a.buttons & k.bit) {
-+            if (g_menu_open.load(std::memory_order_acquire)) {
-+                vkx::settings_menu_input(0, k.key, true, false);
-+                // Release even when the press closed a submenu. In that case the next
-+                // host-page open clears the synthetic held state (see menu.rs).
-+                if (!g_menu_open.load(std::memory_order_acquire)) {
-+                    if (auto key = g_host_key.load(std::memory_order_acquire)) key(k.key, 0);
-+                } else vkx::settings_menu_input(0, k.key, false, false);
-+            }
-+            break; // one action per poll
-+        }
-+    }
-+    if (!g_menu_open.load(std::memory_order_acquire) && neutral && !a.toggle)
-+        g_bunny_release.store(false, std::memory_order_release);
-+}
-+
- extern "C" int32_t vkx_hud(int32_t set_level, VkxHudState* out) {
-     if (set_level >= VKX_HUD_OFF && set_level <= VKX_HUD_FULL)
-         g_level.store(uint8_t(set_level), std::memory_order_release);
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs
@@ -5296,7 +5179,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +    let mut rows = vec![title_row()];
 +    let line = |text: String| row(Band::Plain, vec![span(1, text, Tone::Text)]);
 +    if let Some(action) = b.confirm {
-+        rows.push(line("Model Changer 0.1.3".into()));
++        rows.push(line("Model Changer 0.1.4".into()));
 +        rows.push(rule());
 +        rows.push(line(match action {
 +            Pick::Change((name, _)) => format!("Switch to {name}?"),

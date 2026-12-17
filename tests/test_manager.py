@@ -19,7 +19,7 @@ class BackendTests(unittest.TestCase):
     def tearDown(self):self.proc.stop();self.env.stop();self.temp.cleanup()
     def test_validate(self):
         self.assertEqual(m.validate_install(self.install)[1],self.target);self.assertEqual(m.validate_game(self.game,False),self.game)
-        (self.install/'VERSION').write_text('1.8.0');self.assertRaises(RuntimeError,m.validate_install,self.install)
+        (self.install/'VERSION').write_text('1.8.0-rc1');self.assertRaises(RuntimeError,m.validate_install,self.install)
     def test_install_restore_and_reinstall(self):
         m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
         self.assertEqual(self.target.read_bytes(),self.built.read_bytes());b=self.target.with_name(self.target.name+'.bunny-original-'+m.VERSION);self.assertEqual(b.read_bytes(),b'\x7fELForiginal')
@@ -47,10 +47,10 @@ class BackendTests(unittest.TestCase):
         self.check_upgrade('0.1.1')
     def test_upgrade_012_keeps_original_and_preset(self):
         self.check_upgrade('0.1.2')
-    def check_upgrade(self, previous):
+    def check_upgrade(self, previous, version=m.VERSION):
         self.built.write_bytes(b'\x7fELF'+m.MARKER+b' release '+previous.encode())
         m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
-        state=self.target.with_name('bunny-native-install-'+m.VERSION+'.json')
+        state=self.target.with_name('bunny-native-install-'+version+'.json')
         record=json.loads(state.read_text())
         record['project_version']=previous
         state.write_text(json.dumps(record))
@@ -76,7 +76,7 @@ class BackendTests(unittest.TestCase):
             t=tarfile.TarInfo('bad/../../x');t.size=1;f.addfile(t,io.BytesIO(b'x'))
         self.assertRaises(RuntimeError,m.extract_verified,path,self.root/'dest');self.assertFalse((self.root/'x').exists())
     def test_real_source_patch(self):
-        w=self.root/'work';w.mkdir();s=m.prepare_source(w,online=False);self.assertTrue((s/'vkx-native/abi/bunny_pad.h').exists());self.assertIn('BUNNY NATIVE TRAINER 0.1',(s/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text());self.assertTrue((s/'nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs').is_file());self.assertIn('Save Trainer Settings',(s/'nativ64/crates/nativ64-title/src/hle/settings/menu.rs').read_text())
+        w=self.root/'work';w.mkdir();s=m.prepare_source(w,online=False);self.assertIn('BUNNY_PAGE',(s/'nativ64/crates/nativ64/src/gameinput/padmenu.rs').read_text());self.assertIn('BUNNY NATIVE TRAINER 0.1',(s/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text());self.assertTrue((s/'nativ64/crates/nativ64-title/src/hle/settings/trainer_prefs.rs').is_file());self.assertIn('Save Trainer Settings',(s/'nativ64/crates/nativ64-title/src/hle/settings/menu.rs').read_text())
     def test_model_changer_installation(self):
         work=self.root/'patched'
         work.mkdir()
@@ -92,4 +92,184 @@ class BackendTests(unittest.TestCase):
 
     def test_preserve_newer_ingame_config(self):
         (self.cfg/'ingame.conf').write_text('NATIV64_VKX_HUD=full\nNATIV64_RANDOM_UNRECOGNIZED=bad\n');os.utime(self.cfg/'ingame.conf',(2000000000,2000000000));plan=m.configure_plan(self.game,True,True);s=json.loads(plan[self.cfg/'settings.json']);self.assertEqual(s['values']['NATIV64_VKX_HUD'],'full');self.assertNotIn('NATIV64_RANDOM_UNRECOGNIZED',s['values'])
+    def test_upgrade_013_keeps_original_and_preset(self):
+        (self.install/'VERSION').write_text('1.7.1\n')
+        self.check_upgrade('0.1.3', '1.7.1')
+
+    def test_per_release_backups_and_restore_after_in_place_update(self):
+        for version in ('1.7.1','1.7.5','1.8.0'):
+            (self.install/'VERSION').write_text(version+'\n')
+            original=b'\x7fELFstock-'+version.encode()
+            self.target.write_bytes(original)
+            if version!='1.7.1':
+                with self.assertRaises(RuntimeError):
+                    m.restore(self.install)
+            m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
+            m.restore(self.install)
+            self.assertEqual(self.target.read_bytes(),original)
+        for version in ('1.7.1','1.7.5','1.8.0'):
+            backup=self.target.with_name(self.target.name+'.bunny-original-'+version)
+            self.assertEqual(backup.read_bytes(),b'\x7fELFstock-'+version.encode())
+
+    def test_runner_and_release_must_stay_unchanged_during_build(self):
+        before=m.digest(self.target)
+        settings=(self.cfg/'settings.json').read_bytes()
+        (self.install/'VERSION').write_text('1.7.6')
+        with self.assertRaisesRegex(RuntimeError,'changed during'):
+            m.install_runner(self.install,self.target,self.built,self.game,smoke=False,
+                             version=m.VERSION,expected_hash=before)
+        self.target.write_bytes(b'\x7fELFother')
+        with self.assertRaisesRegex(RuntimeError,'changed during'):
+            m.install_runner(self.install,self.target,self.built,self.game,smoke=False,
+                             version='1.7.6',expected_hash=before)
+        self.assertEqual(self.target.read_bytes(),b'\x7fELFother')
+        self.assertEqual((self.cfg/'settings.json').read_bytes(),settings)
+        self.assertEqual(list(self.target.parent.glob('*.bunny-original-*')),[])
+
+    def test_restore_refuses_wrong_record_version(self):
+        m.install_runner(self.install,self.target,self.built,self.game,smoke=False)
+        state=self.target.with_name('bunny-native-install-'+m.VERSION+'.json')
+        info=json.loads(state.read_text())
+        info['version']='1.7.1'
+        state.write_text(json.dumps(info))
+        with self.assertRaisesRegex(RuntimeError,'Wrong release'):
+            m.restore(self.install)
+        self.assertEqual(self.target.read_bytes(), self.built.read_bytes())
+
+    def test_check_both_bundled_sources_without_network(self):
+        with patch.object(m,'get_official',side_effect=AssertionError('unexpected network')):
+            for v in m.BUNDLED:
+                s=m.prepare_source(self.root/v,version=v)
+                self.assertEqual(m.installed_version(s),v)
+                controller=s/'nativ64/crates/nativ64/src/gameinput/padmenu.rs'
+                if v == m.LEGACY:
+                    self.assertTrue((s/'vkx-native/abi/bunny_pad.h').exists())
+                else:
+                    self.assertIn('BUNNY_PAGE',controller.read_text())
+                    self.assertIn('set_pad_menu()', (s/'nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs').read_text())
+                menu=(s/'nativ64/crates/nativ64-title/src/hle/settings/menu.rs').read_text()
+                self.assertIn('Exit Game?',menu)
+                self.assertIn('external::event(Event::Close',menu)
+
+    def test_no_fallback_to_another_version(self):
+        old=m.BASE/'source/linux-native-v1.7.1.tar.gz'
+        with self.assertRaises(RuntimeError):
+            m.prepare_source(self.root/'manual',archive=old,version='1.7.5')
+        with self.assertRaisesRegex(RuntimeError,'Connect once'):
+            m.prepare_source(self.root/'offline',online=False,version='1.7.6')
+
+    def test_reject_unsafe_and_unstable_versions(self):
+        for v in ('1.7','main','1.7.5-beta','1.7.5/../../bad','-1.0.0','1.7.01','1.6.1','1.7.5\n1.7.1',''):
+            with self.subTest(v=v), self.assertRaises(RuntimeError):
+                m.check_version(v)
+
+    def test_git_tree_paging_and_wrong_commit(self):
+        sha='a'*40
+        tag={'name':'v1.7.6','commit':{'sha':sha}}
+        def page(number):
+            return {'sha':sha,'truncated':True,'page':number,'total_count':2,
+                    'tree':[{'type':'blob','mode':'100644','sha':'c'*40,
+                             'path':'VERSION' if number==1 else 'build.sh'}]}
+        with patch.object(m,'api_json',side_effect=[tag,page(1),page(2)]) as api:
+            index=m.upstream_index(self.root,'1.7.6')
+            self.assertEqual(set(index['files']),{'VERSION','build.sh'})
+            self.assertIn('page=2',api.call_args.args[1])
+        with patch.object(m,'api_json',side_effect=[tag,page(1),dict(page(2),sha='b'*40)]):
+            with self.assertRaises(RuntimeError):
+                m.upstream_index(self.root,'1.7.6')
+
+    def test_future_release_download_cache_and_integrity(self):
+        import hashlib, shutil
+        # Simulate the next tag with a different version and unchanged interfaces.
+        archive=self.root/'next.tar.gz'
+        files={}
+        with tarfile.open(m.BASE/'source/linux-native-v1.7.5.tar.gz') as old, tarfile.open(archive,'w:gz',compresslevel=1) as new:
+            for info in old:
+                if not info.isfile():continue
+                name=info.name.split('/',1)[1]
+                data=old.extractfile(info).read()
+                if name=='VERSION': data=b'1.7.6\n'
+                info.size=len(data)
+                new.addfile(info,io.BytesIO(data))
+                blob=hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()
+                files[name]=[blob,'100755' if info.mode&0o111 else '100644']
+        index={'version':'1.7.6','commit':'7'*40,'files':files}
+        work=self.root/'download'
+        work.mkdir()
+        def fetch(url,dest,limit):
+            self.assertEqual(url,m.UPSTREAM+'/archive/v1.7.6.tar.gz')
+            shutil.copyfile(archive,dest)
+        with patch.object(m,'upstream_index',return_value=index), patch.object(m,'get_official',side_effect=fetch) as net:
+            src=m.prepare_source(work,version='1.7.6')
+            self.assertEqual(m.installed_version(src),'1.7.6')
+            self.assertTrue((src/'nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs').exists())
+            m.prepare_source(self.root/'offline',version='1.7.6',online=False)
+            net.assert_called_once()
+            (m.cache_dir()/'sources/1.7.6/source.tar.gz').write_bytes(b'tampered')
+            with self.assertRaisesRegex(RuntimeError,'intact cached'):
+                m.prepare_source(self.root/'damaged',version='1.7.6',online=False)
+        index['files']['VERSION']=['0'*40,'100644']
+        with self.assertRaisesRegex(RuntimeError,'integrity mismatch'):
+            m.extract_verified(archive,self.root/'wrong','1.7.6',index)
+
+    def test_changed_interfaces_refuse_patch_before_build(self):
+        raw=self.root/'raw'
+        m.extract_verified(m.BASE/'source/linux-native-v1.7.5.tar.gz',raw)
+        hooks=raw/'nativ64/crates/nativ64-title/src/hooks/mod.rs'
+        text=hooks.read_text()
+        hooks.write_text(text.replace('0xe9, 0x50','0x00, 0x50'))
+        with self.assertRaisesRegex(RuntimeError,'verification target'):
+            m.apply_trainer(raw,'1.7.5')
+        hooks.write_text(text)
+        pad=raw/'nativ64/crates/nativ64/src/gameinput/padmenu.rs'
+        pad.write_text('// changed upstream interface\n')
+        with self.assertRaisesRegex(RuntimeError,'does not apply'):
+            m.apply_trainer(raw,'1.7.5')
+        self.assertFalse((raw/'nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs').exists())
+        self.assertEqual(self.target.read_bytes(),b'\x7fELForiginal')
+
+    def test_build_uses_matching_launcher_settings_and_checks_startup(self):
+        from types import SimpleNamespace
+        from subprocess import CompletedProcess
+        args=SimpleNamespace(install_dir=self.install, game_dir=self.game, archive=None,
+            online=False, enable_cheats=True, remove_override=True, jobs=1, check_only=False)
+        seen=[]
+        def build(cmd,cwd=None,env=None):
+            self.assertEqual(m.installed_version(cwd),'1.7.5')
+            seen.append(cmd)
+            if cmd==['bash','build.sh']:
+                staged=cwd/'build/stage'/m.RUNNER
+                staged.parent.mkdir(parents=True)
+                staged.write_bytes(self.built.read_bytes())
+        real_run=m.subprocess.run
+        def startup(cmd,**kwargs):
+            if cmd[0]=='patch':
+                return real_run(cmd,**kwargs)
+            self.assertTrue(str(cmd[0]).endswith(str(m.RUNNER)))
+            seen.append('startup')
+            return CompletedProcess(cmd,64,b'',b'usage: nativ64-run')
+        def check_settings(*args):
+            self.assertEqual(args[4],m.VERSION)
+            self.assertIn('NATIV64_CHEATS',args[3])
+            return original_plan(*args)
+        original_plan=m.configure_plan
+        with patch.object(m,'validate_game',return_value=self.game), patch.object(m,'run',side_effect=build), \
+             patch.object(m.subprocess,'run',side_effect=startup), patch.object(m,'configure_plan',side_effect=check_settings):
+            m.build_install(args)
+        self.assertEqual(seen,[['bash','build.sh','check'],['bash','build.sh'],'startup'])
+        self.assertEqual(self.target.read_bytes(), self.built.read_bytes())
+        m.restore(self.install)
+        self.assertEqual(self.target.read_bytes(),b'\x7fELForiginal')
+
+    def test_failed_startup_never_replaces_runner_or_settings(self):
+        from subprocess import CompletedProcess
+        before=self.target.read_bytes()
+        settings=(self.cfg/'settings.json').read_bytes()
+        with patch.object(m.subprocess,'run',return_value=CompletedProcess([],1,b'',b'failed')):
+            with self.assertRaisesRegex(RuntimeError,'startup check failed'):
+                m.install_runner(self.install,self.target,self.built,self.game)
+        self.assertEqual(self.target.read_bytes(),before)
+        self.assertEqual((self.cfg/'settings.json').read_bytes(),settings)
+        self.assertFalse(any(self.target.parent.glob('*.bunny-original-*')))
+
 if __name__=='__main__':unittest.main(verbosity=2)

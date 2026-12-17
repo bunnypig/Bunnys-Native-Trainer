@@ -1,0 +1,206 @@
+diff -ruN orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs mod/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs
+--- orig/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs
++++ mod/nativ64/crates/nativ64-loader/src/bin/nativ64-run.rs
+@@ -663,7 +663,7 @@
+         if !nativ64_title::glue::start_vkx_menu(nativ64_vkx::window::menu_text)
+             || !nativ64_vkx::window::set_menu_key(nativ64_title::glue::vkx_menu_key)
+             || !nativ64_vkx::window::set_menu_page(
+-                "Cheats",
++                "Bunny Trainer",
+                 nativ64_title::glue::vkx_cheats_open,
+                 nativ64_title::glue::vkx_cheats_key,
+             )
+@@ -672,7 +672,14 @@
+             nativ64_vkx::device::stop();
+             return ExitCode::from(2);
+         }
+-        eprintln!("vkx: single-player cheats on the F10 settings menu's Cheats page");
++        if !nativ64::gameinput::set_input_held(nativ64_vkx::window::pad_menu_open) {
++            eprintln!("BUNNY NATIVE TRAINER: input capture unavailable; refusing startup");
++            nativ64_vkx::device::stop();
++            return ExitCode::from(2);
++        }
++        nativ64::gameinput::enable_bunny_shortcut();
++        eprintln!("BUNNY NATIVE TRAINER 0.1: F10 or RB + D-pad Left");
++        eprintln!("BUNNY NATIVE TRAINER release 0.1.4");
+     }
+     // The gamepad's Start and View together open the same menu.
+     if nativ64_vkx::window::set_pad_menu() {
+diff -ruN orig/nativ64/crates/nativ64-vkx/src/window.rs mod/nativ64/crates/nativ64-vkx/src/window.rs
+--- orig/nativ64/crates/nativ64-vkx/src/window.rs
++++ mod/nativ64/crates/nativ64-vkx/src/window.rs
+@@ -134,7 +134,7 @@
+     fn vkx_menu_is_open() -> i32;
+ }
+ 
+-fn pad_menu_open() -> bool {
++pub fn pad_menu_open() -> bool {
+     // SAFETY: no arguments.
+     unsafe { vkx_menu_is_open() != 0 }
+ }
+diff -ruN orig/nativ64/crates/nativ64/src/gameinput.rs mod/nativ64/crates/nativ64/src/gameinput.rs
+--- orig/nativ64/crates/nativ64/src/gameinput.rs
++++ mod/nativ64/crates/nativ64/src/gameinput.rs
+@@ -96,7 +96,7 @@
+ mod pad_audio;
+ pub mod pad_effects;
+ mod padmenu;
+-pub use padmenu::set_pad_menu;
++pub use padmenu::{enable_bunny_shortcut, set_pad_menu};
+ mod pad_speaker;
+ pub mod playstation;
+ mod rumble;
+diff -ruN orig/nativ64/crates/nativ64/src/gameinput/padmenu.rs mod/nativ64/crates/nativ64/src/gameinput/padmenu.rs
+--- orig/nativ64/crates/nativ64/src/gameinput/padmenu.rs
++++ mod/nativ64/crates/nativ64/src/gameinput/padmenu.rs
+@@ -58,12 +58,21 @@
+ ];
+ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
+ const CHORD_BITS: u32 = MENU | VIEW;
++const BUNNY_BITS: u32 = RIGHT_SHOULDER | LEFT;
++// Private menu event, outside the range of keyboard scancodes. Only
++// the registered host page enables it. The normal F10 chord remains.
++const BUNNY_PAGE: u32 = 0xb170;
++static BUNNY_ENABLED: OnceLock<()> = OnceLock::new();
++pub fn enable_bunny_shortcut() {
++    let _ = BUNNY_ENABLED.set(());
++}
+ 
+ /// The menu the gate drives.
+ pub(super) trait Menu {
+     /// Whether a menu is there to drive: without one the pad goes to the title untouched.
+     fn present(&self) -> bool;
+     fn is_open(&self) -> bool;
++    fn bunny_enabled(&self) -> bool { false }
+     /// A key for the menu (`repeat`: a held key typed again).
+     fn key(&mut self, usage: u32, down: bool, repeat: bool);
+ }
+@@ -87,6 +96,7 @@
+ pub(super) struct Global;
+ 
+ impl Menu for Global {
++    fn bunny_enabled(&self) -> bool { BUNNY_ENABLED.get().is_some() }
+     fn present(&self) -> bool {
+         HOOKS.get().is_some()
+     }
+@@ -110,6 +120,8 @@
+ 
+ #[derive(Default)]
+ pub(super) struct Gate {
++    bunny_armed: bool,
++    bunny_held: bool,
+     held: Option<Held>,
+     /// The chord was sent and the menu has not answered yet: the title gets a pad at rest.
+     opening_until: Option<Instant>,
+@@ -144,6 +156,31 @@
+             return pad;
+         }
+         let open = menu.is_open();
++        // Inspect the physical level before upstream masks menu input.
++        // Require release at startup and after every shortcut. Queue the
++        // toggle on the window thread via vkx's existing pad event path.
++        if menu.bunny_enabled() {
++            if pad.buttons & BUNNY_BITS == 0 {
++                self.bunny_armed = true;
++                self.bunny_held = false;
++            } else if self.bunny_armed && pad.buttons & BUNNY_BITS == BUNNY_BITS {
++                self.bunny_armed = false;
++                self.bunny_held = true;
++                self.held = None;
++                self.repeat = None;
++                menu.key(BUNNY_PAGE, true, false);
++                menu.key(BUNNY_PAGE, false, false);
++                if !open { self.opening_until = Some(now + OPENING); }
++            }
++            if self.bunny_held {
++                self.suppress |= pad.buttons;
++                self.seen = pad.buttons;
++                self.nav = 0;
++                self.last = PadState::default();
++                if open { self.opening_until = None; }
++                return self.last;
++            }
++        }
+         if open || self.opening_until.is_some_and(|t| now >= t) {
+             self.opening_until = None;
+         }
+@@ -262,6 +299,7 @@
+ 
+     #[derive(Default)]
+     struct Fake {
++        bunny: bool,
+         absent: bool,
+         open: bool,
+         /// F10 toggles `open` at once (the window thread answering at the next pump).
+@@ -270,6 +308,7 @@
+     }
+ 
+     impl Menu for Fake {
++        fn bunny_enabled(&self) -> bool { self.bunny }
+         fn present(&self) -> bool {
+             !self.absent
+         }
+@@ -282,6 +321,36 @@
+                 self.open = !self.open;
+             }
+         }
++    }
++
++    #[test]
++    fn bunny_shortcut_shares_the_native_gate_and_waits_for_release() {
++        let mut r = Run::new(Fake { bunny: true, ..Fake::default() });
++        r.press(0, BUNNY_BITS);
++        assert!(r.downs().is_empty());
++        r.press(10, 0);
++        assert_eq!(r.press(20, BUNNY_BITS), 0);
++        r.menu.open = true;
++        assert_eq!(r.press(30, BUNNY_BITS), 0);
++        assert_eq!(r.press(40, LEFT), 0);
++        r.press(45, 0);
++        assert_eq!(r.press(50, A), 0);
++        r.press(55, 0);
++        r.press(60, BUNNY_BITS);
++        r.menu.open = false;
++        assert_eq!(r.press(70, RIGHT_SHOULDER), 0);
++        r.press(75, 0);
++        assert_eq!(r.downs(), [BUNNY_PAGE, usage::ENTER, BUNNY_PAGE]);
++        r.press(80, CHORD_BITS);
++        assert_eq!(r.f10s(), 1);
++    }
++
++    #[test]
++    fn bunny_shortcut_is_inert_without_a_trainer_page() {
++        let mut r = Run::new(Fake::default());
++        r.press(0, 0);
++        assert_eq!(r.press(10, BUNNY_BITS), BUNNY_BITS);
++        assert!(r.menu.keys.is_empty());
+     }
+ 
+     fn pad(buttons: u32) -> PadState {
+diff -ruN orig/vkx-native/abi/vkx_hud.cpp mod/vkx-native/abi/vkx_hud.cpp
+--- orig/vkx-native/abi/vkx_hud.cpp
++++ mod/vkx-native/abi/vkx_hud.cpp
+@@ -504,7 +504,9 @@
+ int settings_menu_input(int kind, uint32_t sc, bool down, bool repeat) {
+     namespace sm = vkx::settings_menu;
+     using namespace settings_ui;
+-    if (kind == 0 && sc == sm::kF10) {
++    // Event from nativ64's pad gate. Keep F10 and Start + View unchanged.
++    const bool bunny_page = sc == 0xb170 && g_host_key.load(std::memory_order_acquire);
++    if (kind == 0 && (sc == sm::kF10 || bunny_page)) {
+         if (!down || repeat)
+             return 1;
+         std::lock_guard<std::mutex> lk(g_menu_mu);
+@@ -512,6 +514,12 @@
+         if (!g_menu_open.load(std::memory_order_acquire)) {
+             follow_overlay_locked();
+             g_menu_state.opened();
++            if (bunny_page) {
++                auto& pages = g_menu_state.pages;
++                auto it = std::find_if(pages.begin(), pages.end(), [](const sm::Page& p) { return p.host; });
++                if (it == pages.end()) return 1;
++                g_menu_state.page = int(it - pages.begin());
++            }
+             g_menu_open.store(true, std::memory_order_release);
+             host::app::runlog_line(false, "vkx: settings menu opened (F10)");
+             if (g_menu_state.on_host_page())
