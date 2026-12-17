@@ -2,7 +2,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs mod/n
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/bunny.rs
 @@ -0,0 +1,238 @@
-+//! Bunny's Native Trainer 0.1.6. GPL-3.0-or-later.
++//! Bunny's Native Trainer 0.1.7. GPL-3.0-or-later.
 +//! Handler IDs and RVAs from VISE's MIT-licensed 1.0.2.1 native map. The parent
 +//! install is gated by the full reviewed executable SHA-256. Also check each
 +//! handler's embedded ID in its own bounded code region before exposing a row.
@@ -937,7 +937,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
      let enter = |down| glue::vkx_menu_key(KeyEvent::Key { code: 28, down });
      for full in [false, true] {
          let before = hle_cheats::runs();
-@@ -993,10 +1038,241 @@
+@@ -993,10 +1038,272 @@
      let saved = "next=10\n9=1,2,3\n";
      std::fs::write(&path, saved).unwrap();
      settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
@@ -1181,6 +1181,37 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats.rs mod/nativ64/crates/n
 +    assert!(text().contains("Next weather"));
 +    glue::vkx_cheats_open(false);
 +}
++
++#[test]
++fn model_changer_named_restores_confirm_cancel_and_stay_out_of_vehicles() {
++    let _l = lock();
++    let dir = std::env::temp_dir().join(format!("story-browser-{}", std::process::id()));
++    settings::init_vkx_menu_at(dir.join("settings.ini"), |_| {});
++    press(68);
++    select_command(4, 0);
++    press(28);
++    assert!(text().contains("Restore Jason") && text().contains("Restore Lucy"));
++    assert!(text().contains("Restore Original"));
++    press(103); // Restore Original
++    press(103); // Restore Lucy
++    press(28);
++    assert!(text().contains("Restore Lucy?"));
++    press(1);
++    press(103); // Restore Jason
++    press(28);
++    assert!(text().contains("Restore Jason?"));
++    assert!(!text().contains("Restore Lucy?"));
++    press(28);
++    assert!(text().contains("Browse only"));
++    press(1); press(1); // Back to Player on the main menu
++    press(103); press(103); press(28); press(28);
++    assert!(text().contains("Vehicle Spawner / Categories"));
++    press(103);
++    assert!(text().contains("Utility"));
++    assert!(!text().contains("Restore Jason") && !text().contains("Restore Lucy"));
++    press(68);
++    assert!(!dir.join("bunny-trainer-settings.ini").exists());
++}
 diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats/script.rs mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
 --- orig/nativ64/crates/nativ64-title/tests/cheats/script.rs
 +++ mod/nativ64/crates/nativ64-title/tests/cheats/script.rs
@@ -1226,7 +1257,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/tests/cheats/script.rs mod/nativ64/c
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/bindings.rs
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,37 @@
 +// Fixed 1.0.2.1 VISE native map (MIT). Entry, ID, argument cells, upper bound.
 +bindings! {
 +    Valid: 0x0445F9B0, 0xF848F103C6D37271, 1, 96; // IS_MODEL_VALID
@@ -1248,10 +1279,21 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/binding
 +    Alpha: 0x03C12E30, 0xE2618458F20896D4, 4, 96; // SET_ENTITY_ALPHA
 +    Reset: 0x03C11D20, 0xB88626548BB4610B, 2, 96; // RESET_ENTITY_ALPHA
 +    Invincible: 0x03C14370, 0x3BD903475A3C78C9, 3, 96; // SET_ENTITY_INVINCIBLE
-+    // Optional vehicle handlers. Keep this group last for the separate check.
++    // Optional vehicle handlers. Verified separately from model changes.
 +    IsVehicle: 0x04460540, 0xD21824F5CAB09D98, 1, 96; // IS_MODEL_A_VEHICLE
 +    InImage: 0x044699E0, 0x8E930071290C4928, 1, 96; // IS_MODEL_IN_CDIMAGE
 +    Forward: 0x03C09E60, 0xA44F6468DBED263F, 2, 112; // GET_ENTITY_FORWARD_VECTOR
++    // Optional story handlers from VISE's 1.0.2.1 map. Handles occupy two cells.
++    SwapActive: 0x03E86CF0, 0xDDDB538E4C474272, 0, 80; // _GET_PLAYER_CHARACTER_SWAP_ACTIVE
++    SwitchInProgress: 0x0445FE00, 0xAD6886E212DF34E0, 0, 80; // IS_PLAYER_SWITCH_IN_PROGRESS
++    StoryReady: 0x04503560, 0x317FC19343F91A7B, 2, 96; // _IS_PROTAGONIST_PED_READY_FOR_SWITCH
++    StoryHash: 0x04500A90, 0x6BB683FC651CCE47, 1, 96; // _GET_PLAYER_CHARACTER_HASH
++    StoryModel: 0x04BCDF30, 0x39FE8C2E5FF208F9, 1, 80; // _GET_PERSCHAR_MODEL_NAME
++    PartnerHash: 0x045009E0, 0xD619914E19AA62DD, 0, 80; // _GET_PARTNER_PLAYER_CHARACTER_HASH
++    Partner: 0x04500980, 0xDA47D31E9BE29968, 0, 96; // _GET_PARTNER_PED
++    EntityReady: 0x04BD1E70, 0xCD0642905E055F22, 1, 96; // _IS_PERSISTENT_CHARACTER_ENTITY_READY
++    Persistent: 0x04BD3B00, 0xCFF4391AEED220A9, 1, 96; // _QUERY_PERSCHAR_INDEX_FROM_HASH
++    StoryPed: 0x04BCE040, 0x9351E011CE38F58E, 2, 112; // _GET_PERSCHAR_PED_INDEX
 +}
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/catalog.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/catalog.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/catalog.rs	1970-01-01 00:00:00.000000000 +0000
@@ -3621,10 +3663,10 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/catalog
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.rs
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,314 @@
 +//! Fixed, typed calls for the reviewed 1.0.2.1 image only.
 +use super::super::{Bindings, Cells, Context, Handler, Hooked, Native, Player};
-+use super::{Host, Ped, Pose, task, vehicle};
++use super::{Actor, Host, Ped, Pose, Protagonist, task, vehicle};
 +use std::sync::OnceLock;
 +
 +macro_rules! bindings {
@@ -3637,6 +3679,13 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +include!("bindings.rs");
 +use Op::*;
 +static BASE: OnceLock<usize> = OnceLock::new();
++static STORY: OnceLock<Vec<bool>> = OnceLock::new();
++
++fn story_bound(op: Op) -> bool {
++    STORY
++        .get()
++        .is_some_and(|verified| verified[op as usize - SwapActive as usize])
++}
 +
 +pub(super) fn ready() -> bool {
 +    BASE.get().is_some() && super::super::BINDINGS.get().is_some()
@@ -3656,7 +3705,8 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +        eprintln!("Bunny: model changer unavailable (task or position checks).");
 +        return;
 +    }
-+    let (models, vehicles) = SPECS.split_at(IsVehicle as usize);
++    let (main, story) = SPECS.split_at(SwapActive as usize);
++    let (models, vehicles) = main.split_at(IsVehicle as usize);
 +    let verify = |&(rva, id, _, size): &(usize, u64, usize, usize)| {
 +        let mut needle = [0x48, 0xb9, 0, 0, 0, 0, 0, 0, 0, 0];
 +        needle[2..].copy_from_slice(&id.to_le_bytes());
@@ -3673,6 +3723,18 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +    }
 +    if task::bind_image(b.base) {
 +        let _ = BASE.set(b.base);
++        let _ = STORY.set(
++            story
++                .iter()
++                .map(|spec| {
++                    let ok = task::executable(b.base, spec.0, spec.3) && verify(spec);
++                    if !ok {
++                        eprintln!("Bunny: story handler {:016X} unavailable.", spec.1);
++                    }
++                    ok
++                })
++                .collect(),
++        );
 +        if !vehicles
 +            .iter()
 +            .all(|spec| task::executable(b.base, spec.0, spec.3) && verify(spec))
@@ -3694,13 +3756,18 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +struct Scratch([u64; 16]);
 +impl Title<'_> {
 +    fn call(&self, op: Op, input: &[u64]) -> u64 {
++        self.pair(op, input)[0]
++    }
++    fn pair(&self, op: Op, input: &[u64]) -> [u64; 2] {
 +        let (rva, _, n, _) = SPECS[op as usize];
 +        if BASE.get() != Some(&self.b.base)
-+            || ((op as usize) >= IsVehicle as usize && !vehicle::ready())
++            || ((IsVehicle as usize..SwapActive as usize).contains(&(op as usize))
++                && !vehicle::ready())
++            || ((op as usize) >= SwapActive as usize && !story_bound(op))
 +            || input.len() != n
 +            || n > 14
 +        {
-+            return 0;
++            return [0; 2];
 +        }
 +        let mut args = Scratch([0; 16]);
 +        args.0[..n].copy_from_slice(input);
@@ -3714,7 +3781,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +        // SAFETY: private allowlist, verified mapped image, Windows x64
 +        // handler ABI, live script context and aligned, bounded cells.
 +        unsafe { std::mem::transmute::<usize, Handler>(self.b.base + rva)(&mut ctx) };
-+        ret.0[0]
++        [ret.0[0], ret.0[1]]
 +    }
 +    fn visible(&self, [a, b]: Ped, on: bool) {
 +        if on {
@@ -3847,8 +3914,45 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/engine.
 +        self.visible(p, true);
 +        self.call(Own, &[a, b, 1, 1]);
 +    }
-+    fn switch(&self, from: Ped, to: Ped) -> bool {
-+        self.player() == Some(from) && self.call(Change, &[0, to[0], to[1], 1, 0, 0]) != 0
++    fn story_busy(&self) -> Option<bool> {
++        (story_bound(SwapActive) && story_bound(SwitchInProgress))
++            .then(|| self.call(SwapActive, &[]) != 0 || self.call(SwitchInProgress, &[]) != 0)
++    }
++    fn current_story(&self) -> Option<Protagonist> {
++        let key = self.call(StoryHash, &[0]) as u32;
++        [Protagonist::Jason, Protagonist::Lucy]
++            .into_iter()
++            .find(|p| p.key() == u64::from(key))
++    }
++    fn live_story(&self, goal: Protagonist) -> Option<Actor> {
++        let key = goal.key();
++        let candidate = |ped| {
++            let hash = self.model(ped)?;
++            (goal.matches(hash) || hash == self.call(StoryModel, &[key]))
++                .then_some(Actor { ped, hash })
++        };
++        // Query the live partner first, then the persistent character record.
++        // Never feed a story key to the ordinary model spawner.
++        if self.call(PartnerHash, &[]) as u32 == key as u32
++            && let Some(actor) = candidate(self.pair(Partner, &[]))
++        {
++            return Some(actor);
++        }
++        if self.call(EntityReady, &[key]) == 0 {
++            return None;
++        }
++        let record = self.pair(Persistent, &[key]);
++        if record == [0; 2] {
++            return None;
++        }
++        candidate(self.pair(StoryPed, &record))
++    }
++    fn story_ready(&self, ped: Ped) -> bool {
++        self.call(StoryReady, &ped) != 0
++    }
++    fn switch(&self, from: Ped, to: Ped, keep_tasks: bool) -> bool {
++        self.player() == Some(from)
++            && self.call(Change, &[0, to[0], to[1], u64::from(keep_tasks), 0, 0]) != 0
 +    }
 +    fn park(&self, p: Ped, parked: bool) {
 +        let [a, b] = p;
@@ -4505,7 +4609,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/task.rs
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.rs
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,736 @@
 +use super::*;
 +use std::cell::{Cell, RefCell};
 +use std::collections::HashSet;
@@ -4519,6 +4623,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +    active: Cell<Ped>,
 +    foot: Cell<bool>,
 +    accept: Cell<bool>,
++    original_hash: Cell<u64>,
++    live: Cell<Option<Actor>>,
++    story_busy: Cell<Option<bool>>,
++    story_ready: Cell<bool>,
++    keep_tasks: RefCell<Vec<bool>>,
 +    streaming: Cell<bool>,
 +    token: Cell<bool>,
 +    id: Cell<i32>,
@@ -4540,6 +4649,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +            active: Cell::new(A),
 +            foot: Cell::new(true),
 +            accept: Cell::new(true),
++            original_hash: Cell::new(A[0]),
++            live: Cell::new(None),
++            story_busy: Cell::new(Some(false)),
++            story_ready: Cell::new(true),
++            keep_tasks: RefCell::default(),
 +            streaming: Cell::new(true),
 +            token: Cell::new(true),
 +            id: Cell::new(1),
@@ -4563,7 +4677,16 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +        Some(self.active.get())
 +    }
 +    fn model(&self, p: Ped) -> Option<u64> {
-+        (p != [0, 0] && !self.deleted.borrow().contains(&p)).then_some(p[0])
++        if p == [0, 0] || self.deleted.borrow().contains(&p) {
++            return None;
++        }
++        if p == A {
++            return Some(self.original_hash.get());
++        }
++        if let Some(a) = self.live.get().filter(|a| a.ped == p) {
++            return Some(a.hash);
++        }
++        Some(p[0])
 +    }
 +    fn pose(&self, _: Ped) -> Option<Pose> {
 +        self.foot.get().then_some(Pose {
@@ -4574,7 +4697,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +        })
 +    }
 +    fn valid(&self, m: u64) -> bool {
-+        matches!(m, 20 | 30)
++        matches!(m, 20 | 30 | FEMALE_HASH)
 +    }
 +    fn vehicle_valid(&self, m: u64) -> bool {
 +        m == 99
@@ -4641,7 +4764,23 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +        assert_ne!(p, A);
 +        assert_ne!(p, self.active.get());
 +    }
-+    fn switch(&self, from: Ped, to: Ped) -> bool {
++    fn story_busy(&self) -> Option<bool> {
++        self.story_busy.get()
++    }
++    fn current_story(&self) -> Option<Protagonist> {
++        let hash = self.model(self.player()?)?;
++        [Protagonist::Jason, Protagonist::Lucy]
++            .into_iter()
++            .find(|p| p.matches(hash))
++    }
++    fn live_story(&self, goal: Protagonist) -> Option<Actor> {
++        self.live.get().filter(|a| goal.matches(a.hash))
++    }
++    fn story_ready(&self, _: Ped) -> bool {
++        self.story_ready.get()
++    }
++    fn switch(&self, from: Ped, to: Ped, keep_tasks: bool) -> bool {
++        self.keep_tasks.borrow_mut().push(keep_tasks);
 +        assert_eq!(self.active.get(), from);
 +        self.swaps.borrow_mut().push(to);
 +        self.accept.get()
@@ -5006,15 +5145,218 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/tests.r
 +    }
 +    assert_eq!(keys.len(), 234);
 +}
++
++const FEMALE_HASH: u64 = 0x630E88BC4361AEE4;
++const FEMALE: Ped = [FEMALE_HASH, 4];
++const JASON: u64 = 0x6B13B6B43F959856;
++const LUCY: u64 = 0xC238E1F46D530E67;
++const BACK_TO_JASON: Action = Action::Story(Protagonist::Jason);
++const BACK_TO_LUCY: Action = Action::Story(Protagonist::Lucy);
++
++fn female_model(original: u64) -> (State, Fixture, Instant) {
++    let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
++    let &model = catalog::GROUPS
++        .iter()
++        .flat_map(|(_, m)| m.iter())
++        .find(|(_, id)| *id == FEMALE_HASH)
++        .unwrap();
++    h.original_hash.set(original);
++    h.spawned.set(Some(FEMALE));
++    switch(&mut s, &h, t, Action::Change(model), FEMALE);
++    (s, h, t)
++}
++
++#[test]
++fn female_model_restores_the_actual_jason_or_lucy_and_only_deletes_the_temp() {
++    for (model, button, label) in [
++        (JASON, BACK_TO_JASON, "Jason"),
++        (LUCY, BACK_TO_LUCY, "Lucy"),
++        (0xB7431D4F0C0A634F, BACK_TO_JASON, "Jason"),
++        (0xA6B910D64A400959, BACK_TO_LUCY, "Lucy"),
++    ] {
++        let (mut s, h, t) = female_model(model);
++        s.begin(&h, 2, t, button);
++        assert!(s.switching());
++        s.advance(&h, 2, t);
++        assert_eq!(*h.hidden.borrow(), [(A, true), (A, false)]);
++        assert_eq!(*h.swaps.borrow(), [FEMALE]);
++        s.advance(&h, 2, t);
++        assert_eq!(*h.swaps.borrow(), [FEMALE, A]);
++        assert!(h.deleted.borrow().is_empty());
++        h.active.set(A);
++        assert_eq!(s.advance(&h, 3, t).unwrap(), format!("Restored {label}."));
++        assert_eq!(*h.deleted.borrow(), [FEMALE]);
++        assert!(s.original.is_none() && s.replacement.is_none() && !s.switching());
++        assert_eq!(*h.loads.borrow(), [FEMALE_HASH]);
++    }
++}
++#[test]
++fn story_button_can_continue_from_the_original_to_the_other_character() {
++    for (orig, target, button) in [(JASON, LUCY, BACK_TO_LUCY), (LUCY, JASON, BACK_TO_JASON)] {
++        let (mut s, h, t) = female_model(orig);
++        s.begin(&h, 2, t, button);
++        s.advance(&h, 2, t);
++        s.advance(&h, 2, t);
++        h.active.set(A);
++        assert!(s.advance(&h, 3, t).unwrap().contains("Original restored"));
++        assert_eq!(*h.deleted.borrow(), [FEMALE]);
++        h.live.set(Some(Actor {
++            ped: C,
++            hash: target,
++        }));
++        h.story_ready.set(false);
++        s.advance(&h, 3, t + POLL);
++        assert_eq!(*h.swaps.borrow(), [FEMALE, A]);
++        h.story_ready.set(true);
++        s.advance(&h, 3, t + POLL * 2);
++        assert_eq!(*h.swaps.borrow(), [FEMALE, A, C]);
++        assert_eq!(*h.keep_tasks.borrow(), [true, true, false]);
++        h.active.set(C);
++        assert!(s.advance(&h, 4, t + POLL * 3).unwrap().contains("Restored"));
++        assert_eq!(*h.deleted.borrow(), [FEMALE]);
++        assert_eq!(*h.hidden.borrow(), [(A, true), (A, false)]);
++    }
++}
++#[test]
++fn expired_original_can_be_resolved_again_without_reusing_the_stale_handle() {
++    let (mut s, h, t) = female_model(JASON);
++    h.deleted.borrow_mut().push(A);
++    h.live.set(Some(Actor {
++        ped: C,
++        hash: JASON,
++    }));
++    s.begin(&h, 2, t, BACK_TO_JASON);
++    s.advance(&h, 2, t);
++    assert_eq!(*h.swaps.borrow(), [FEMALE, C]);
++    h.active.set(C);
++    assert_eq!(s.advance(&h, 3, t).unwrap(), "Restored Jason.");
++    assert_eq!(*h.deleted.borrow(), [A, FEMALE]);
++    assert!(s.original.is_none());
++}
++#[test]
++fn restore_can_recover_after_a_temporary_handle_changes_without_deleting_it() {
++    let (mut s, h, t) = female_model(JASON);
++    h.active.set(B);
++    s.begin(&h, 3, t, BACK_TO_JASON);
++    s.advance(&h, 3, t);
++    s.advance(&h, 3, t);
++    h.active.set(A);
++    assert_eq!(s.advance(&h, 4, t).unwrap(), "Restored Jason.");
++    assert!(h.deleted.borrow().is_empty());
++}
++#[test]
++fn declined_saved_switch_retries_once_only_when_ready_then_preserves_original() {
++    let (mut s, h, t) = female_model(JASON);
++    h.accept.set(false);
++    s.begin(&h, 2, t, BACK_TO_JASON);
++    s.advance(&h, 2, t);
++    s.advance(&h, 2, t);
++    s.advance(&h, 2, t);
++    assert_eq!(*h.swaps.borrow(), [FEMALE, A]);
++    assert!(s.advance(&h, 2, t + POLL).unwrap().contains("declined"));
++    assert_eq!(*h.keep_tasks.borrow(), [true, true, false]);
++    assert_eq!(h.hidden.borrow().last(), Some(&(A, true)));
++    assert_eq!(s.original.unwrap().ped, A);
++    assert!(h.deleted.borrow().is_empty());
++}
++#[test]
++fn story_actions_reject_missing_wrong_busy_and_stale_targets() {
++    for i in 0..5 {
++        let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
++        h.original_hash.set(JASON);
++        h.live.set(Some(Actor { ped: C, hash: LUCY }));
++        match i {
++            0 => h.live.set(None),
++            1 => h.live.set(Some(Actor {
++                ped: C,
++                hash: JASON,
++            })),
++            2 => h.story_busy.set(Some(true)),
++            3 => h.story_busy.set(None),
++            _ => {}
++        }
++        s.begin(&h, 1, t, BACK_TO_LUCY);
++        s.advance(&h, if i == 4 { 2 } else { 1 }, t);
++        s.advance(&h, 1, t + Duration::from_secs(6));
++        assert!(matches!(s.step, Step::Idle));
++        assert!(h.swaps.borrow().is_empty() && h.deleted.borrow().is_empty());
++    }
++}
++#[test]
++fn story_actions_do_not_swap_twice_or_continue_into_another_session() {
++    let (mut s, h, t) = (State::default(), Fixture::default(), Instant::now());
++    h.original_hash.set(JASON);
++    s.begin(&h, 1, t, BACK_TO_JASON);
++    assert!(s.advance(&h, 1, t).unwrap().contains("already"));
++    h.foot.set(false);
++    assert_eq!(s.begin(&h, 1, t, BACK_TO_LUCY), ON_FOOT);
++    h.foot.set(true);
++    h.live.set(Some(Actor { ped: C, hash: LUCY }));
++    s.begin(&h, 1, t, BACK_TO_LUCY);
++    s.advance(&h, 1, t);
++    assert!(s.advance(&h, 1, t + POLL).is_none());
++    assert!(s.reset_session(1));
++    s.advance(&h, 2, t + POLL * 3);
++    assert_eq!(*h.swaps.borrow(), [C]);
++    assert!(h.deleted.borrow().is_empty());
++}
++#[test]
++fn missing_story_bindings_still_allow_a_known_saved_original() {
++    let (mut s, h, t) = female_model(JASON);
++    h.story_busy.set(None);
++    s.begin(&h, 2, t, BACK_TO_JASON);
++    s.advance(&h, 2, t);
++    h.active.set(A);
++    assert!(s.advance(&h, 3, t).unwrap().contains("restored"));
++    assert_eq!(*h.deleted.borrow(), [FEMALE]);
++}
++
++#[test]
++fn female_to_jason_uses_ready_story_switch_after_normal_restore_refusal() {
++    let (mut s, h, t) = female_model(JASON);
++    h.accept.set(false);
++    s.begin(&h, 2, t, BACK_TO_JASON);
++    s.advance(&h, 2, t);
++    s.advance(&h, 2, t);
++    h.story_ready.set(false);
++    h.accept.set(true);
++    s.advance(&h, 2, t + POLL);
++    assert_eq!(*h.swaps.borrow(), [FEMALE, A]);
++    h.story_ready.set(true);
++    s.advance(&h, 2, t + POLL * 2);
++    assert_eq!(*h.keep_tasks.borrow(), [true, true, false]);
++    assert!(h.deleted.borrow().is_empty());
++    h.active.set(A);
++    assert_eq!(s.advance(&h, 3, t + POLL * 3).unwrap(), "Restored Jason.");
++    assert_eq!(*h.deleted.borrow(), [FEMALE]);
++}
++#[test]
++fn unconfirmed_story_swap_times_out_without_deleting_either_character() {
++    let (mut s, h, t) = female_model(LUCY);
++    s.begin(&h, 2, t, BACK_TO_LUCY);
++    s.advance(&h, 2, t);
++    s.advance(&h, 2, t);
++    assert!(
++        s.advance(&h, 2, t + Duration::from_secs(6))
++            .unwrap()
++            .contains("did not transfer")
++    );
++    assert_eq!(h.hidden.borrow().last(), Some(&(A, true)));
++    assert_eq!(s.original.unwrap().ped, A);
++    assert_eq!(s.replacement.unwrap().ped, FEMALE);
++    assert!(h.deleted.borrow().is_empty() && !s.switching());
++}
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,659 @@
 +//! Bunny's Native Trainer • single-player, session-local model changes.
 +//! Adapted from VISE's model changer (MIT, copyright 2026 letilav0).
 +//! The menu only submits requests. The live script owning a request handles loading, creation and release.
 +pub(crate) mod catalog;
 +mod engine;
++mod story;
++pub(crate) use story::Protagonist;
 +mod task;
 +#[cfg(test)]
 +mod tests;
@@ -5041,6 +5383,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +    Vehicle(Model),
 +    Change(Model),
 +    Restore,
++    Story(Protagonist),
 +}
 +struct Inbox {
 +    request: Option<(u64, u64, Action, Instant)>,
@@ -5139,7 +5482,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +    ) -> Result<Option<Self::Job>, &'static str>;
 +    fn poll(&self, job: &mut Self::Job) -> task::Poll;
 +    fn prepare(&self, p: Ped);
-+    fn switch(&self, from: Ped, to: Ped) -> bool;
++    fn story_busy(&self) -> Option<bool>;
++    fn current_story(&self) -> Option<Protagonist>;
++    fn live_story(&self, goal: Protagonist) -> Option<Actor>;
++    fn story_ready(&self, ped: Ped) -> bool;
++    fn switch(&self, from: Ped, to: Ped, keep_tasks: bool) -> bool;
 +    fn park(&self, p: Ped, parked: bool);
 +    fn place(&self, p: Ped, pose: Pose);
 +    fn activate(&self, p: Ped);
@@ -5178,6 +5525,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +enum Step<J> {
 +    Idle,
 +    Vehicle(vehicle::Spawn),
++    Story(story::Return),
 +    Seeking(Search, task::Scan),
 +    Loading(Load),
 +    Creating(Load, J),
@@ -5252,7 +5600,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +        true
 +    }
 +    pub(super) fn switching(&self) -> bool {
-+        matches!(self.step, Step::Switching(_))
++        matches!(self.step, Step::Switching(_) | Step::Story(_))
 +    }
 +    pub(super) fn other_script(&mut self, frame: u32, id: i32) -> bool {
 +        match &self.step {
@@ -5261,7 +5609,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +            Step::Loading(l) | Step::Creating(l, _) | Step::Draining(l, _) => {
 +                l.permit.id == id && self.visits.admit(frame, id, false)
 +            }
-+            Step::Idle | Step::Switching(_) => false,
++            Step::Idle | Step::Switching(_) | Step::Story(_) => false,
 +        }
 +    }
 +    fn discard(&self, h: &impl Host<Job = J>, candidate: Actor, previous: Actor) {
@@ -5292,7 +5640,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +        let Some(pose) = h.pose(from.ped) else {
 +            return ON_FOOT.into();
 +        };
-+        if !matches!(action, Action::Vehicle(_))
++        if matches!(action, Action::Change(_) | Action::Restore)
 +            && let Some(original) = self.original
 +        {
 +            if !h.exists(original) {
@@ -5311,6 +5659,10 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +                    started: now,
 +                }));
 +                format!("Finding a script for {}...", model.0)
++            }
++            Action::Story(goal) => {
++                self.step = Step::Story(story::Return::new(goal, from, generation, now));
++                format!("Looking for {}...", goal.name())
 +            }
 +            Action::Restore => {
 +                let Some(to) = self.original else {
@@ -5371,7 +5723,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +        } else {
 +            h.prepare(to.ped);
 +        }
-+        let accepted = h.switch(from.ped, to.ped);
++        let accepted = h.switch(from.ped, to.ped, true);
 +        if !accepted && h.player() == Some(from.ped) {
 +            if restoring {
 +                h.park(to.ped, true);
@@ -5430,6 +5782,7 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 +    fn advance(&mut self, h: &impl Host<Job = J>, generation: u64, now: Instant) -> Option<String> {
 +        match std::mem::replace(&mut self.step, Step::Idle) {
 +            Step::Idle => None,
++            Step::Story(job) => job.advance(self, h, generation, now),
 +            Step::Vehicle(v) => v.advance(&mut self.step, h, generation, now),
 +            Step::Seeking(mut request, mut scan) => {
 +                if request.generation != generation {
@@ -5659,11 +6012,11 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models.rs mod/
 diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs
 --- orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs	1970-01-01 00:00:00.000000000 +0000
 +++ mod/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,282 @@
 +//! The model browser owns only selection state. It never handles native IDs.
 +use super::*;
 +use cheats::script::models::{
-+    self, Action as Pick,
++    self, Action as Pick, Protagonist,
 +    catalog::{GROUPS, Model},
 +    vehicle_catalog,
 +};
@@ -5690,9 +6043,14 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +        }
 +    }
 +    fn count(&self) -> usize {
-+        self.groups().len() + usize::from(!self.vehicle)
++        self.groups().len() + if self.vehicle { 0 } else { RESTORES.len() }
 +    }
 +}
++const RESTORES: &[(&str, Pick)] = &[
++    ("Restore Jason", Pick::Story(Protagonist::Jason)),
++    ("Restore Lucy", Pick::Story(Protagonist::Lucy)),
++    ("Restore Original", Pick::Restore),
++];
 +const PAGE: usize = 12;
 +fn step(i: usize, count: usize, act: u32) -> usize {
 +    if act & UP != 0 {
@@ -5740,8 +6098,8 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +            browser.index = Some(step(i, list.len(), act));
 +        }
 +    } else if act & CONFIRM != 0 {
-+        if !browser.vehicle && browser.group == GROUPS.len() {
-+            browser.confirm = Some(Pick::Restore);
++        if !browser.vehicle && browser.group >= GROUPS.len() {
++            browser.confirm = Some(RESTORES[browser.group - GROUPS.len()].1);
 +        } else {
 +            browser.index = Some(0);
 +        }
@@ -5759,15 +6117,18 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +        "Model Changer"
 +    };
 +    if let Some(action) = b.confirm {
-+        rows.push(line(format!("{title} 0.1.6")));
++        rows.push(line(format!("{title} 0.1.7")));
 +        rows.push(rule());
 +        rows.push(line(match action {
 +            Pick::Vehicle((name, _)) => format!("Spawn {name} about 8 m ahead?"),
 +            Pick::Change((name, _)) => format!("Switch to {name}?"),
 +            Pick::Restore => "Restore your original model?".into(),
++            Pick::Story(who) => format!("Restore {}?", who.name()),
 +        }));
 +        rows.push(line(
-+            if b.vehicle {
++            if matches!(action, Pick::Story(_)) {
++                "Stand on foot in free roam. The other character must be loaded."
++            } else if b.vehicle {
 +                "Stand on foot with room for the vehicle ahead."
 +            } else {
 +                "Stand on foot in an open area. Back up your data first."
@@ -5791,8 +6152,8 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/hle/settings/menu/models.rs mod/
 +        for i in start..(start + PAGE).min(count) {
 +            let label = if b.index.is_some() {
 +                groups[b.group].1[i].0.to_owned()
-+            } else if i == groups.len() {
-+                "Restore Original".into()
++            } else if i >= groups.len() {
++                RESTORES[i - groups.len()].0.into()
 +            } else {
 +                format!("{}  ({})", groups[i].0, groups[i].1.len())
 +            };
@@ -6742,3 +7103,231 @@ diff -ruN orig/nativ64/crates/nativ64-title/src/glue.rs mod/nativ64/crates/nativ
          settings::input(settings::TOGGLE, true);
          settings::input(0, false);
      }
+diff -ruN orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/story.rs mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/story.rs
+--- orig/nativ64/crates/nativ64-title/src/hle/cheats/script/models/story.rs	1970-01-01 00:00:00.000000000 +0000
++++ mod/nativ64/crates/nativ64-title/src/hle/cheats/script/models/story.rs
+@@ -0,0 +1,224 @@
++//! Restore the retained player first, then switch to an existing protagonist
++//! when needed. Based on VISE's restore_protagonist and synchronous switch
++//! (MIT, copyright 2026 letilav0). Never create or delete a story character.
++use super::{Action, Actor, CANCELLED, Host, Keeper, ON_FOOT, Step};
++use std::time::{Duration, Instant};
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum Protagonist {
++    Jason,
++    Lucy,
++}
++impl Protagonist {
++    pub(crate) fn name(self) -> &'static str {
++        match self {
++            Self::Jason => "Jason",
++            Self::Lucy => "Lucy",
++        }
++    }
++    // Story identifiers are 32-bit keys. They are NOT streaming model IDs.
++    pub(super) fn key(self) -> u64 {
++        match self {
++            Self::Jason => 0x072B3FF4, // player_jason
++            Self::Lucy => 0xD058819F,  // player_lucia
++        }
++    }
++    pub(super) fn matches(self, model: u64) -> bool {
++        // VISE recognizes player_* and player_story00{0,1}_00 aliases.
++        match self {
++            Self::Jason => matches!(model, 0xB7431D4F0C0A634F | 0x6B13B6B43F959856),
++            Self::Lucy => matches!(model, 0xA6B910D64A400959 | 0xC238E1F46D530E67),
++        }
++    }
++}
++
++const LIMIT: Duration = Duration::from_secs(5);
++const POLL: Duration = Duration::from_millis(150);
++
++#[derive(Clone, Copy)]
++enum Stage {
++    Prepare,
++    Unparked(Actor, bool),
++    Find,
++    Confirm { to: Actor, saved: bool },
++}
++pub(super) struct Return {
++    goal: Protagonist,
++    from: Actor,
++    generation: u64,
++    stage: Stage,
++    started: Instant,
++    next: Instant,
++}
++impl Return {
++    pub(super) fn new(goal: Protagonist, from: Actor, generation: u64, now: Instant) -> Self {
++        Self {
++            goal,
++            from,
++            generation,
++            stage: Stage::Prepare,
++            started: now,
++            next: now,
++        }
++    }
++
++    fn keep<J>(self, k: &mut Keeper<J>, note: Option<String>) -> Option<String> {
++        k.step = Step::Story(self);
++        note
++    }
++
++    fn stop<J>(&self, k: &Keeper<J>, h: &impl Host<Job = J>, reason: &str) -> Option<String> {
++        if let Stage::Unparked(to, _) | Stage::Confirm { to, saved: true } = self.stage
++            && k.original == Some(to)
++            && h.exists(to)
++            && h.current() == Some(self.from)
++        {
++            h.park(to.ped, true);
++        }
++        Some(reason.into())
++    }
++
++    pub(super) fn advance<J>(
++        mut self,
++        k: &mut Keeper<J>,
++        h: &impl Host<Job = J>,
++        generation: u64,
++        now: Instant,
++    ) -> Option<String> {
++        let goal = self.goal;
++        let name = goal.name();
++        let expired = now.duration_since(self.started) >= LIMIT;
++        let current = h.current();
++        if let Stage::Confirm { to, saved } = self.stage {
++            // A successful switch can change the world generation. Only the
++            // exact requested handle AND model prove that control transferred.
++            if current != Some(to) {
++                if expired || current.is_some_and(|a| a != self.from) {
++                    return self.stop(k, h, "Control did not transfer. Check your character.");
++                }
++                return self.keep(k, None);
++            }
++            if saved {
++                h.activate(to.ped);
++            }
++            if k.replacement == Some(self.from) {
++                k.retire(h, to);
++            } else {
++                // Control changed externally. Never delete an unconfirmed actor.
++                k.replacement = None;
++            }
++            k.original = None;
++            let recognized = [Protagonist::Jason, Protagonist::Lucy]
++                .into_iter()
++                .find(|who| who.matches(to.hash));
++            if !saved || recognized.or_else(|| h.current_story()) == Some(goal) {
++                return Some(format!("Restored {name}."));
++            }
++            // Do not request a second transfer on the same tick. The original
++            // is playable again even if the other protagonist is unavailable.
++            self.from = to;
++            self.generation = generation;
++            self.started = now;
++            self.next = now + POLL;
++            self.stage = Stage::Find;
++            return self.keep(k, Some(format!("Original restored. Looking for {name}...")));
++        }
++        if self.generation != generation || current != Some(self.from) {
++            return self.stop(k, h, CANCELLED);
++        }
++        if expired {
++            return self.stop(
++                k,
++                h,
++                &format!("{name} unavailable. Try again when nearby in free roam."),
++            );
++        }
++        if now < self.next {
++            return self.keep(k, None);
++        }
++        let Some(pose) = h.pose(self.from.ped) else {
++            return self.stop(k, h, ON_FOOT);
++        };
++        let Some(busy) = h.story_busy() else {
++            // The original restore predates all optional story bindings.
++            // Keep it usable when we can identify the saved model directly.
++            if matches!(self.stage, Stage::Prepare)
++                && k.original
++                    .is_some_and(|o| goal.matches(o.hash) && h.exists(o))
++            {
++                return Some(k.begin(h, generation, now, Action::Restore));
++            }
++            return self.stop(
++                k,
++                h,
++                "Story switch unavailable on this build. Try Restore Original.",
++            );
++        };
++        if busy {
++            self.next = now + POLL;
++            return self.keep(k, None);
++        }
++        if matches!(self.stage, Stage::Prepare) {
++            if let Some(to) = k.original.filter(|&o| h.exists(o)) {
++                // An external change can invalidate the temporary handle.
++                // Recover a matching original, but never delete the new actor.
++                if (k.replacement != Some(self.from) && !goal.matches(to.hash))
++                    || to.ped == self.from.ped
++                {
++                    return Some(CANCELLED.into());
++                }
++                // Place only the trainer's own parked original, on a prior
++                // tick. Never teleport, freeze or claim a live partner.
++                h.park(to.ped, false);
++                h.place(to.ped, pose);
++                self.stage = Stage::Unparked(to, false);
++                return self.keep(k, Some("Returning to the original character...".into()));
++            }
++            self.stage = Stage::Find;
++        }
++        let (to, saved, retry) = match self.stage {
++            Stage::Unparked(to, retry) => (to, true, retry),
++            Stage::Find => {
++                if goal.matches(self.from.hash) {
++                    return Some(format!("{name} is already active."));
++                }
++                let Some(to) = h.live_story(goal) else {
++                    self.next = now + POLL;
++                    return self.keep(k, None);
++                };
++                if to == self.from && k.replacement != Some(to) {
++                    return Some(format!("{name} is already active."));
++                }
++                if to.ped == self.from.ped || k.replacement.is_some_and(|a| a.ped == to.ped) {
++                    return Some("Story character unavailable. Try again in free roam.".into());
++                }
++                (to, false, false)
++            }
++            _ => unreachable!(),
++        };
++        if !h.exists(to) || h.current() != Some(self.from) {
++            return self.stop(k, h, CANCELLED);
++        }
++        // The normal restore keeps tasks. If explicitly refused, try the
++        // protagonist handover once, on a later tick and only when ready.
++        let keep_tasks = saved && !retry;
++        if !keep_tasks && !h.story_ready(to.ped) {
++            self.next = now + POLL;
++            return self.keep(k, None);
++        }
++        if !h.switch(self.from.ped, to.ped, keep_tasks) && h.player() == Some(self.from.ped) {
++            if keep_tasks {
++                self.stage = Stage::Unparked(to, true);
++                self.next = now + POLL;
++                return self.keep(
++                    k,
++                    Some("Waiting for the story character to be ready...".into()),
++                );
++            }
++            return self.stop(k, h, "Character switch declined. Try again in free roam.");
++        }
++        self.stage = Stage::Confirm { to, saved };
++        self.started = now;
++        self.keep(k, Some("Waiting for control to transfer...".into()))
++    }
++}

@@ -1,19 +1,20 @@
 # Bunny's Native Trainer
 
-**[Download the 0.1.6 preview (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/vehicle-spawner.zip)** · [Installation](#get-started-on-fedora-kde) · [Menu guide](#menu-guide) · [Stable 0.1.4](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4)
+**[Download the 0.1.7 preview (ZIP)](https://github.com/bunnypig/Bunnys-Native-Trainer/archive/refs/heads/feature/vehicle-spawner.zip)** · [Installation](#get-started-on-fedora-kde) · [Menu guide](#menu-guide) · [Stable 0.1.4](https://github.com/bunnypig/Bunnys-Native-Trainer/releases/tag/v0.1.4)
 
 Bunny's Native Trainer is a personal-use menu for
 [Linux-Native (nativ64)](https://git.gtahub.st/Panzanella/linux-native).
 Open it with **RB + D-pad Left** or press **F10** and select the last page.
 
-**Controller fix in 0.1.6** · In 0.1.5, closing the menu with **B** could
-leave Back held when the menu reopened. The next button would close the
-menu again. The trainer now clears old button presses when you return.
+**New in 0.1.7** · Open **Player → Model Changer** and choose
+**Restore Jason** or **Restore Lucy** to return to a default character.
+[Restore Original](#return-to-a-default-character) is still available.
+This preview includes the controller fix from 0.1.6.
 
 To upgrade, close the runner and launcher, extract the preview to a new folder
 and run `bash start.sh` there. Choose **Build & Install** once. Saved switches
-and teleport bookmarks carry over. The vehicle confirmation screen should
-show **Vehicle Spawner 0.1.6**.
+and teleport bookmarks carry over. The model confirmation screen should
+show **Model Changer 0.1.7**.
 
 Open **Vehicle manager → [Vehicle Spawner](#vehicle-spawner)** to browse 234 vehicles
 or **Player → [Model Changer](#model-changer)** to switch models.
@@ -146,17 +147,37 @@ your session or close the launcher.
 ## Model Changer
 
 The catalog includes **2,313 models** in eight categories and **22 Quick Picks**.
-The six reserved entries in the source catalog use a separate switching
-mechanism and are excluded. Availability varies by installation.
+The six reserved entries in the source catalog are excluded. The restore
+buttons use the actual characters in your session.
 
 1. Back up your data, switch off active toggles and stand on foot in an open area.
 2. Open **Player → Model Changer** with **A** or **Enter**.
 3. Choose **Quick Picks** or a category. Use Up and Down to browse, or Left
    and Right to jump 12 entries. Select a model, then confirm with **A** or
    **Enter**. Use **B** or **Escape** to cancel.
-4. Stay on foot while the model loads. To return, go back to the category
-   list and choose **Restore Original** at the bottom. Confirm and wait for
-   the restoration message before saving, switching sessions or closing the runner.
+4. Stay on foot while the model loads. Press **B** or **Escape** to return
+   to the category list.
+
+### Return to a default character
+
+Stand on foot in free roam. Open **Player → Model Changer**. From
+**Quick Picks**, press **Up** to reach the buttons at the bottom of the list.
+
+| Button | From Quick Picks | What it does |
+| --- | --- | --- |
+| Restore Jason | Up three times | Return to Jason, including after using a female model. |
+| Restore Lucy | Up twice | Return to Lucia, labelled Lucy in this menu. |
+| Restore Original | Up once | Return to the character you controlled before the first model change. |
+
+Select the button, then confirm with **A** or **Enter**. Wait for the
+restoration message before saving, switching sessions or closing the runner.
+
+When possible, the trainer restores your original character first. If you
+chose the other character, the trainer then looks for them in the current
+session. They must be loaded and ready to switch. You may arrive at their
+location. If they're unavailable, you stay with the restored original.
+Try again when the other character is nearby. If the original is gone, the
+named buttons can still find a loaded character.
 
 **Restore Defaults** resets the ten switches. It leaves the active model alone.
 The trainer never writes model selections to your preset. If the menu says
@@ -165,7 +186,7 @@ If restoration fails, close without saving and return to your backup.
 
 ### If a model stalls
 
-Look for **Model Changer 0.1.6** on the confirmation screen. If you see
+Look for **Model Changer 0.1.7** on the confirmation screen. If you see
 an older version, close the runner and launcher,
 open the new manager and run **Build & Install** again.
 
@@ -242,8 +263,9 @@ To check another release, use `python3 manager_backend.py source-check --install
 Restoration uses only the local release record and original backup.
 
 The maintainer confirmed installation and model switching in 0.1.4 on
-nativ64 1.7.5 and a successful Comet spawn in 0.1.5. The 0.1.6 controller
-fix still needs a live test. See [test results and reproduction steps](TEST-RESULTS.txt)
+nativ64 1.7.5, a successful Comet spawn in 0.1.5 and working controller
+input in 0.1.6. Live testing of the named restore buttons is pending.
+See [test results and reproduction steps](TEST-RESULTS.txt)
 for automated checks, known failures and the limits of testing.
 
 ## Credits and license
